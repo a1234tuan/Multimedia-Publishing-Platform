@@ -7,6 +7,7 @@
 int main(int argc, char *argv[])
 {
     QApplication app(argc, argv);
+    app.setOrganizationName(QStringLiteral("MultimediaPublishing"));
     app.setApplicationName(QStringLiteral("Multimedia Display"));
 
 #ifdef Q_OS_WIN
@@ -23,7 +24,8 @@ int main(int argc, char *argv[])
 
     const auto token = qgetenv("RUOYI_DISPLAY_TOKEN").trimmed();
     qunsetenv("RUOYI_DISPLAY_TOKEN");
-    DisplayWindow window(token);
+    const auto serverOverride = QString::fromUtf8(qgetenv("RUOYI_DISPLAY_SERVER")).trimmed();
+    DisplayWindow window(token, serverOverride);
     window.show();
     return app.exec();
 }

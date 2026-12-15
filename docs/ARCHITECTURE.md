@@ -1,6 +1,6 @@
 # 系统架构
 
-Phase 1 已跑通若依自带公告。Phase 2 已实现独立的文字、图片和 MP4 发布、轮询、下载、展示与撤销。
+Phase 1 已跑通若依自带公告。Phase 2 已实现独立的文字、图片和 MP4 发布、轮询、下载、展示与撤销。Phase 3 已在同一台 Windows 机器上验证两个独立 Qt 进程同步，并加入客户端媒体缓存。
 
 ```mermaid
 flowchart LR
@@ -19,7 +19,7 @@ flowchart LR
 | --- | --- |
 | `server/backend` | RuoYi 多模块 Maven 工程。`ruoyi-admin` 是启动、Controller 与 Web 入口，`ruoyi-framework` 管认证、拦截器及设置，`ruoyi-system` 放系统服务及 Mapper，`ruoyi-common` 放通用类型和工具，`ruoyi-quartz` 和 `ruoyi-generator` 提供任务与生成器。 |
 | `server/web-admin` | 官方 Vue 3 / Element Plus / Vite 管理端。在 `src/views/media/` 和 `src/api/media/` 扩展。 |
-| `qt-client` | `ruoyi-notice-probe` 用于排查 Phase 1 连通性。`multimedia-display` 用 Qt Widgets、Network 和 Multimedia 展示文字、图片和视频。`PublicationApi` 处理登录、发布清单和下载，`DisplayWindow` 处理定时同步及选择项，`VideoPanel` 管理视频播放。 |
+| `qt-client` | `ruoyi-notice-probe` 用于排查 Phase 1 连通性。`multimedia-display` 用 Qt Widgets、Network 和 Multimedia 展示文字、图片和视频。`PublicationApi` 处理登录、发布清单、下载和缓存，`DisplayWindow` 处理定时同步及选择项，`VideoPanel` 管理视频播放。 |
 | `docs` | 项目来源、需求、设计、实施路线和验证记录。 |
 | `.local` | 本机数据库、缓存实例配置、上传目录、密钥、日志、构建与验证产物。 |
 
@@ -31,8 +31,8 @@ Phase 2 先在现有 Maven 模块下使用独立的 `media` 包及 Mapper。Cont
 2. 发布内容记录包含 ID、标题、类型、纯文本或资源 ID、状态、版本、创建时间、修改时间及发布时间。发布、修改及撤销时原子更新版本，已发布列表默认按发布时间倒序、ID 降序。
 3. 客户端由 `PublicationApi` 用一个 `QNetworkAccessManager` 发异步请求，信号槽接收应答。同步使用单次定时器，等当前请求结束再计时。手动刷新也复用正在进行的请求状态。
 4. `DisplayWindow` 只应用符合协议的成功快照。同一 ID 与版本保留现有界面。某条记录缺席代表要移除相应展示。失败时保留最近有效快照并标记过期，恢复后的首轮成功请求重新对账。
-5. 图片按需下载并解码。视频分块写入私有临时文件，完整校验字节数后再播放。同一资源 ID 在轮询和编辑标题或说明时沿用当前媒体。
-6. `QMediaPlayer` 播放本地临时文件，`QAudioOutput` 提供音频输出，`QVideoSink` 把解码帧交给 Qt 界面按比例绘制。切换、撤销或展示会话失效时取消未完成的下载，停止播放，清除画面和播放器源，并释放临时文件。[Qt Multimedia 6.9](https://doc.qt.io/archives/qt-6.9/qtmultimedia-index.html) · [Qt 网络访问管理器](https://doc.qt.io/qt-6/qnetworkaccessmanager.html)
+5. 图片按需下载并解码，在内存中缓存。视频分块写入临时文件，校验下载字节数后缓存文件并开始播放。同一资源 ID 在轮询和编辑标题或说明时沿用当前媒体。切回条目时先按资源 ID 查询当前进程的缓存。
+6. `QMediaPlayer` 播放本地临时文件，`QAudioOutput` 提供音频输出，`QVideoSink` 把解码帧交给 Qt 界面按比例绘制。切换条目会取消未完成的下载并清理当前画面和播放状态。最新成功快照移除某个资源时清除其缓存。展示会话失效时清除该进程的全部媒体缓存。[Qt Multimedia 6.9](https://doc.qt.io/archives/qt-6.9/qtmultimedia-index.html) · [Qt 网络访问管理器](https://doc.qt.io/qt-6/qnetworkaccessmanager.html)
 
 ## 权限与文件边界
 

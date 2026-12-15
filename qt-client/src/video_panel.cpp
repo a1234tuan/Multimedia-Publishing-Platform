@@ -4,11 +4,24 @@
 #include <QLabel>
 #include <QPainter>
 #include <QPushButton>
+#include <QSlider>
 #include <QUrl>
 #include <QVBoxLayout>
 #include <QVideoFrame>
 #include <QVideoSink>
 #include <utility>
+
+namespace {
+QString formatDuration(qint64 ms)
+{
+    const qint64 totalSeconds = qMax<qint64>(0, ms / 1000);
+    const qint64 minutes = totalSeconds / 60;
+    const qint64 seconds = totalSeconds % 60;
+    return QStringLiteral("%1:%2")
+        .arg(minutes, 2, 10, QLatin1Char('0'))
+        .arg(seconds, 2, 10, QLatin1Char('0'));
+}
+}
 
 class VideoSurface final : public QWidget
 {
@@ -25,7 +38,7 @@ protected:
     void paintEvent(QPaintEvent *) override
     {
         QPainter painter(this);
-        painter.fillRect(rect(), Qt::black);
+        painter.fillRect(rect(), QColor(0x0b, 0x11, 0x20));
         if (m_frame.isNull()) {
             return;
         }
@@ -44,23 +57,49 @@ VideoPanel::VideoPanel(QWidget *parent)
 {
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(0);
 
     m_video = new VideoSurface(this);
     m_video->setAccessibleName(QStringLiteral("通知视频画面"));
     m_video->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
     layout->addWidget(m_video, 1);
 
-    auto *controls = new QHBoxLayout;
-    m_status = new QLabel(this);
-    m_status->setTextFormat(Qt::PlainText);
-    m_playButton = new QPushButton(QStringLiteral("播放"), this);
-    m_playButton->setEnabled(false);
-    controls->addWidget(m_status, 1);
-    controls->addWidget(m_playButton);
-    layout->addLayout(controls);
+    auto *controlBar = new QWidget(this);
+    controlBar->setObjectName(QStringLiteral("videoControlBar"));
+    auto *controls = new QHBoxLayout(controlBar);
+    controls->setContentsMargins(14, 8, 14, 8);
+    controls->setSpacing(10);
 
+    m_status = new QLabel(controlBar);
+    m_status->setObjectName(QStringLiteral("videoStatusLabel"));
+    m_status->setTextFormat(Qt::PlainText);
+
+    m_playButton = new QPushButton(QStringLiteral("播放"), controlBar);
+    m_playButton->setObjectName(QStringLiteral("videoControlButton"));
+    m_playButton->setEnabled(false);
+
+    m_muteButton = new QPushButton(QStringLiteral("音量"), controlBar);
+    m_muteButton->setObjectName(QStringLiteral("videoControlButton"));
+    m_muteButton->setFixedWidth(56);
+
+    m_volumeSlider = new QSlider(Qt::Horizontal, controlBar);
+    m_volumeSlider->setObjectName(QStringLiteral("videoVolumeSlider"));
+    m_volumeSlider->setRange(0, 100);
+    m_volumeSlider->setValue(80);
+    m_volumeSlider->setFixedWidth(88);
+    m_volumeSlider->setAccessibleName(QStringLiteral("视频音量"));
+
+    controls->addWidget(m_status, 1);
+    controls->addWidget(m_muteButton);
+    controls->addWidget(m_volumeSlider);
+    controls->addWidget(m_playButton);
+    layout->addWidget(controlBar);
+
+    m_audio.setVolume(0.8f);
     m_player.setAudioOutput(&m_audio);
     m_player.setVideoSink(&m_sink);
+    updateMuteButton();
+
     connect(m_playButton, &QPushButton::clicked, this, [this] {
         if (m_player.isPlaying()) {
             m_player.pause();
@@ -71,9 +110,21 @@ VideoPanel::VideoPanel(QWidget *parent)
             m_player.play();
         }
     });
+    connect(m_muteButton, &QPushButton::clicked, this, [this] {
+        m_audio.setMuted(!m_audio.isMuted());
+        updateMuteButton();
+    });
+    connect(m_volumeSlider, &QSlider::valueChanged, this, [this](int value) {
+        m_audio.setVolume(static_cast<float>(value) / 100.0f);
+        if (value > 0 && m_audio.isMuted()) {
+            m_audio.setMuted(false);
+        }
+        updateMuteButton();
+    });
     connect(&m_player, &QMediaPlayer::playbackStateChanged, this, &VideoPanel::updatePlaybackStatus);
     connect(&m_player, &QMediaPlayer::mediaStatusChanged, this, &VideoPanel::updatePlaybackStatus);
     connect(&m_player, &QMediaPlayer::positionChanged, this, &VideoPanel::updatePlaybackStatus);
+    connect(&m_player, &QMediaPlayer::durationChanged, this, &VideoPanel::updatePlaybackStatus);
     connect(&m_sink, &QVideoSink::videoFrameChanged, this, [this](const QVideoFrame &frame) {
         if (!m_file || !frame.isValid()) {
             return;
@@ -130,19 +181,31 @@ void VideoPanel::updatePlaybackStatus()
 
     const auto state = m_player.playbackState();
     const auto status = m_player.mediaStatus();
+    const qint64 pos = m_player.position();
+    const qint64 dur = m_player.duration();
+    const QString timeText = dur > 0
+        ? QStringLiteral("%1 / %2").arg(formatDuration(pos), formatDuration(dur))
+        : QStringLiteral("%1 秒").arg(pos / 1000);
+
     if (status == QMediaPlayer::EndOfMedia) {
-        m_status->setText(QStringLiteral("视频播放完毕"));
+        m_status->setText(QStringLiteral("播放完毕 · %1").arg(timeText));
         m_playButton->setText(QStringLiteral("重播"));
         m_playButton->setEnabled(true);
     } else if (state == QMediaPlayer::PausedState) {
-        m_status->setText(QStringLiteral("视频已暂停"));
+        m_status->setText(QStringLiteral("已暂停 · %1").arg(timeText));
         m_playButton->setText(QStringLiteral("播放"));
         m_playButton->setEnabled(true);
     } else if (state == QMediaPlayer::PlayingState) {
         m_playButton->setText(QStringLiteral("暂停"));
         m_playButton->setEnabled(true);
         if (m_hasFrame) {
-            m_status->setText(QStringLiteral("正在播放视频 · %1 秒").arg(m_player.position() / 1000));
+            m_status->setText(QStringLiteral("正在播放 · %1").arg(timeText));
         }
     }
+}
+
+void VideoPanel::updateMuteButton()
+{
+    const bool muted = m_audio.isMuted() || m_volumeSlider->value() == 0;
+    m_muteButton->setText(muted ? QStringLiteral("静音") : QStringLiteral("音量"));
 }

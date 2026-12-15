@@ -1,11 +1,13 @@
 #pragma once
 
 #include <QByteArray>
+#include <QCache>
 #include <QImage>
 #include <QJsonObject>
 #include <QList>
 #include <QNetworkAccessManager>
 #include <QObject>
+#include <QSet>
 #include <QString>
 #include <QTemporaryFile>
 #include <QUrl>
@@ -23,6 +25,7 @@ struct PublicationItem
     QString type;
     qint64 version;
     QUuid resourceId;
+    QString publishedAt;
 };
 
 class PublicationApi final : public QObject
@@ -32,8 +35,13 @@ class PublicationApi final : public QObject
 public:
     explicit PublicationApi(const QUrl &server, QObject *parent = nullptr);
 
+    static bool isValidServerUrl(const QUrl &url, QString *errorMessage = nullptr);
+    QUrl server() const;
+    void setServer(const QUrl &server);
+
     void requestCaptcha();
     void signIn(const QString &username, const QString &password, const QString &answer);
+    void signOut();
     void setSessionToken(const QByteArray &token);
     void fetchPublications();
     void fetchImage(const QUuid &resourceId);
@@ -66,6 +74,7 @@ private:
     void send(const QString &path, const std::optional<QJsonObject> &body,
               std::function<void(const Response &)> onFinished);
     void readPublications(const Response &response);
+    void removeUnpublishedMedia(const QSet<QUuid> &publishedAssets);
     QNetworkRequest makeRequest(const QString &path, const QByteArray &accept) const;
 
     QUrl m_server;
@@ -74,4 +83,6 @@ private:
     QByteArray m_token;
     QNetworkReply *m_imageReply = nullptr;
     QNetworkReply *m_videoReply = nullptr;
+    QCache<QUuid, QImage> m_images{128 * 1024 * 1024};
+    QCache<QUuid, std::shared_ptr<QTemporaryFile>> m_videos{256 * 1024 * 1024};
 };

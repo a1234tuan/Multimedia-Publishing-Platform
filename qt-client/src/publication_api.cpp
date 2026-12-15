@@ -2,9 +2,11 @@
 
 #include <QBuffer>
 #include <QDir>
+#include <QFile>
 #include <QImageReader>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QLoggingCategory>
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QSet>
@@ -12,9 +14,70 @@
 
 #include <memory>
 
+Q_LOGGING_CATEGORY(mediaCacheLog, "multimedia.cache", QtWarningMsg)
+
 PublicationApi::PublicationApi(const QUrl &server, QObject *parent)
     : QObject(parent), m_server(server)
 {
+}
+
+bool PublicationApi::isValidServerUrl(const QUrl &url, QString *errorMessage)
+{
+    const QString host = url.host();
+    const bool loopbackHttp = url.scheme() == QStringLiteral("http")
+        && (host == QStringLiteral("127.0.0.1") || host == QStringLiteral("::1")
+            || host == QStringLiteral("localhost"));
+    if (!url.isValid() || host.isEmpty() || !url.userInfo().isEmpty()
+        || url.hasQuery() || url.hasFragment()
+        || (!loopbackHttp && url.scheme() != QStringLiteral("https"))) {
+        if (errorMessage) {
+            *errorMessage = QStringLiteral("服务端地址仅支持本机 http://127.0.0.1 或 https:// 地址");
+        }
+        return false;
+    }
+    return true;
+}
+
+QUrl PublicationApi::server() const
+{
+    return m_server;
+}
+
+void PublicationApi::setServer(const QUrl &server)
+{
+    QUrl normalized = server;
+    QString basePath = normalized.path();
+    while (basePath.endsWith(u'/')) {
+        basePath.chop(1);
+    }
+    normalized.setPath(basePath);
+    if (normalized == m_server) {
+        return;
+    }
+    cancelImage();
+    cancelVideo();
+    m_captchaUuid.clear();
+    m_token.clear();
+    m_images.clear();
+    m_videos.clear();
+    m_server = normalized;
+}
+
+void PublicationApi::signOut()
+{
+    if (!m_token.isEmpty()) {
+        auto request = makeRequest(QStringLiteral("/logout"), "application/json");
+        request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
+        QNetworkReply *reply = m_network.post(request, QByteArray());
+        QTimer::singleShot(3000, reply, [reply] { reply->abort(); });
+        connect(reply, &QNetworkReply::finished, reply, &QObject::deleteLater);
+    }
+    cancelImage();
+    cancelVideo();
+    m_captchaUuid.clear();
+    m_token.clear();
+    m_images.clear();
+    m_videos.clear();
 }
 
 void PublicationApi::requestCaptcha()
@@ -74,7 +137,11 @@ void PublicationApi::fetchPublications()
 QNetworkRequest PublicationApi::makeRequest(const QString &path, const QByteArray &accept) const
 {
     QUrl url = m_server;
-    url.setPath(path);
+    QString basePath = url.path();
+    while (basePath.endsWith(u'/')) {
+        basePath.chop(1);
+    }
+    url.setPath(basePath + path);
     QNetworkRequest request(url);
     request.setRawHeader("Accept", accept);
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
@@ -122,6 +189,10 @@ void PublicationApi::readPublications(const Response &response)
 {
     if (response.code == 401 || response.code == 403) {
         m_token.clear();
+        cancelImage();
+        cancelVideo();
+        m_images.clear();
+        m_videos.clear();
         emit sessionEnded(response.code == 401 ? QStringLiteral("会话已失效，请重新登录")
                                                : QStringLiteral("当前账号没有展示权限"));
         return;
@@ -139,6 +210,7 @@ void PublicationApi::readPublications(const Response &response)
 
     QList<PublicationItem> publications;
     QSet<QString> ids;
+    QSet<QUuid> publishedAssets;
     for (const auto &item : data.toArray()) {
         const auto row = item.toObject();
         const auto id = row.value(QStringLiteral("id")).toString();
@@ -156,16 +228,43 @@ void PublicationApi::readPublications(const Response &response)
             return;
         }
         ids.insert(id);
-        publications.append({ id, title, content.toString(), type, version, resourceId });
+        if (validMedia) {
+            publishedAssets.insert(resourceId);
+        }
+        const auto publishedAt = row.value(QStringLiteral("publishedAt")).toString();
+        publications.append({ id, title, content.toString(), type, version, resourceId, publishedAt });
     }
+    removeUnpublishedMedia(publishedAssets);
     emit publicationsReady(publications);
+}
+
+void PublicationApi::removeUnpublishedMedia(const QSet<QUuid> &publishedAssets)
+{
+    const auto prune = [&publishedAssets](auto &cache) {
+        for (const auto &id : cache.keys()) {
+            if (!publishedAssets.contains(id)) {
+                cache.remove(id);
+            }
+        }
+    };
+    prune(m_images);
+    prune(m_videos);
 }
 
 void PublicationApi::fetchImage(const QUuid &resourceId)
 {
     constexpr qint64 maxImageBytes = 8 * 1024 * 1024;
     cancelImage();
-    const QString path = QStringLiteral("/api/display/assets/") + resourceId.toString(QUuid::WithoutBraces);
+    const QString id = resourceId.toString(QUuid::WithoutBraces);
+    if (const auto *cached = m_images.object(resourceId)) {
+        const QImage image = *cached;
+        qCDebug(mediaCacheLog).noquote() << "image cache hit" << id;
+        emit imageReady(resourceId, image);
+        return;
+    }
+
+    const QString path = QStringLiteral("/api/display/assets/") + id;
+    qCDebug(mediaCacheLog).noquote() << "image download" << id;
     QNetworkReply *reply = m_network.get(makeRequest(path, "image/png, image/jpeg"));
     m_imageReply = reply;
     reply->setReadBufferSize(128 * 1024);
@@ -189,6 +288,15 @@ void PublicationApi::fetchImage(const QUuid &resourceId)
             payload->append(reply->read(maxImageBytes + 1 - payload->size()));
         }
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        if (status == 401 || status == 403) {
+            m_token.clear();
+            cancelVideo();
+            m_images.clear();
+            m_videos.clear();
+            emit sessionEnded(status == 401 ? QStringLiteral("会话已失效，请重新登录")
+                                            : QStringLiteral("当前账号没有展示权限"));
+            return;
+        }
         const auto length = reply->header(QNetworkRequest::ContentLengthHeader);
         if (reply->error() != QNetworkReply::NoError || status != 200 || payload->size() > maxImageBytes
             || (length.isValid() && length.toLongLong() != payload->size())) {
@@ -210,6 +318,7 @@ void PublicationApi::fetchImage(const QUuid &resourceId)
             emit imageFailed(resourceId, QStringLiteral("图片解码失败"));
             return;
         }
+        m_images.insert(resourceId, new QImage(image), image.sizeInBytes());
         emit imageReady(resourceId, image);
     });
 }
@@ -227,6 +336,17 @@ void PublicationApi::fetchVideo(const QUuid &resourceId)
 {
     constexpr qint64 maxVideoBytes = 100 * 1024 * 1024;
     cancelVideo();
+    const QString id = resourceId.toString(QUuid::WithoutBraces);
+    if (const auto *cached = m_videos.object(resourceId)) {
+        const auto file = *cached;
+        if (QFile::exists(file->fileName())) {
+            qCDebug(mediaCacheLog).noquote() << "video cache hit" << id;
+            emit videoReady(resourceId, file);
+            return;
+        }
+        m_videos.remove(resourceId);
+    }
+
     const auto file = std::make_shared<QTemporaryFile>(
         QDir(QDir::tempPath()).filePath(QStringLiteral("multimedia-display-XXXXXX.mp4")));
     if (!file->open()) {
@@ -234,9 +354,10 @@ void PublicationApi::fetchVideo(const QUuid &resourceId)
         return;
     }
 
-    const QString path = QStringLiteral("/api/display/assets/") + resourceId.toString(QUuid::WithoutBraces);
+    const QString path = QStringLiteral("/api/display/assets/") + id;
     auto request = makeRequest(path, "video/mp4");
     request.setTransferTimeout(15000);
+    qCDebug(mediaCacheLog).noquote() << "video download" << id;
     auto *reply = m_network.get(request);
     m_videoReply = reply;
     reply->setReadBufferSize(256 * 1024);
@@ -263,6 +384,15 @@ void PublicationApi::fetchVideo(const QUuid &resourceId)
         }
         m_videoReply = nullptr;
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        if (status == 401 || status == 403) {
+            m_token.clear();
+            cancelImage();
+            m_images.clear();
+            m_videos.clear();
+            emit sessionEnded(status == 401 ? QStringLiteral("会话已失效，请重新登录")
+                                            : QStringLiteral("当前账号没有展示权限"));
+            return;
+        }
         const auto contentType = reply->header(QNetworkRequest::ContentTypeHeader).toByteArray();
         const qint64 expectedBytes = reply->header(QNetworkRequest::ContentLengthHeader).toLongLong();
         if (reply->error() != QNetworkReply::NoError || status != 200 || contentType != "video/mp4"
@@ -271,6 +401,7 @@ void PublicationApi::fetchVideo(const QUuid &resourceId)
             return;
         }
         file->close();
+        m_videos.insert(resourceId, new std::shared_ptr<QTemporaryFile>(file), expectedBytes);
         emit videoReady(resourceId, file);
     });
 }

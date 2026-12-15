@@ -1,0 +1,49 @@
+# 当前进度
+
+**更新** 2026 年 12 月 15 日
+
+**里程碑** Phase 0–1 已通过。Phase 2 的文字、图片与 MP4 均通过浏览器与 Qt 单机联调，用户均已亲手复验发布和撤销。
+
+## 已完成
+
+- 初始化 Git 仓库后导入两个固定版本的若依源码并保留许可证。前端依赖由 npm 锁文件固定。
+- 使用项目自己的 MySQL 和 Memurai 实例，导入若依系统表与 Quartz 表。管理员初始密码已更换。建立无角色的专用探针账号。密码、令牌签名密钥及数据库文件由忽略目录管理。
+- Maven 构建若依 3.9.3 / Spring Boot 3.5.16 成功。浏览器通过真实验证码登录 Vue 管理端并打开通知公告，Vue 完成锁文件重装和生产构建。浏览器截图位于 `.local/web-admin-notices.png`。
+- CMake 已用配套 MinGW 构建 `ruoyi-notice-probe.exe`。Qt 程序用专用展示账号异步调用 `GET /system/notice/listTop`，窗口显示来自 MySQL 种子数据的 3 条公告，拒绝无效令牌并处理连接拒绝。该账号请求管理列表得到业务码 403。Qt 截图位于 `.local/qt-notices.png`。
+- 单独的 Qt Multimedia 验证程序读取 H.264/AAC MP4，播放至结束，收到 75 帧有效视频，识别到音轨。验收证据与边界见 [测试计划](TEST_PLAN.md)。
+- CodeGraph 已初始化并建立本地索引。
+- MySQL 已应用文字通知迁移。若依后台可新建、编辑、发布与撤销。`display_probe` 已分配“信息展示端”角色，展示清单可读，管理列表与写入均返回业务码 403。
+- Qt 正式展示端 `multimedia-display.exe` 已在 `.local/display` 准备好并通过本机测试。内置若依验证码登录，也可立即刷新。后台发布后 Qt 轮询显示标题与正文，编辑后更新，撤销后自动移除。浏览器与 Qt 同次联调的截图位于 `.local/phase2-web-published.png`、`.local/phase2-published.png`、`.local/phase2-edited.png` 和 `.local/phase2-withdrawn.png`。
+- 用户手动创建、发布并撤销了一条自己的文字通知。观察到同一条记录由草稿变为已发布、再回到草稿；Qt 列表先出现该条，后自动移除。保留用户创建的草稿。
+- 已执行图片迁移，在通知管理原入口增加 PNG/JPEG 上传。浏览器保存图片草稿，后台发布后 Qt 自动取图并显示，撤销后 Qt 清空画面且资源接口返回 404。JPEG 与原文字发布同步均已回归。
+- 用户自行上传并发布了一张图片。观察到 Qt 加载并显示该图片；用户撤销同一条通知后，Qt 列表和画面同步移除，后台保留草稿与资源。
+- 本机图片版 Qt 可执行文件位于 `.local/display/multimedia-display.exe`；合成测试图位于 `.local/image-demo.png`。联调截图见 `.local/image-web-published.png`、`.local/image-qt-published.png`、`.local/image-qt-jpeg.png`。旧文本草稿已保留，验证用的合成草稿与对应文件已定向清理。
+- 同一若依页面现在可以上传 MP4。后端复用现有资产表与展示权限，使用 `ffprobe` 检查视频轨道。Qt 下载到临时文件后播放，定时同步或编辑说明时不重播，撤销后停播、清除通知及临时文件。
+- 用 60 秒 H.264/AAC 合成片实测浏览器上传、Qt 真实画面渲染、播放秒数前进和播放中的撤销，原有文字和图片也进行了回归。新版客户端位于 `.local/display/multimedia-display.exe`，静音样片位于 `.local/video-demo.mp4`，播放画面证据位于 `.local/video-qt-rendered.png`。
+- 用户亲手上传并发布 MP4。实测 Qt 已显示视频并推进播放秒数；撤销同一条后，Qt 停播且移除了列表项和临时文件。后台保留该视频草稿。
+- 将三端的单个 MP4 上限统一从 50 MiB 提高到 100 MiB。浏览器已接受用户的一份 64.81 MiB 文件，另用 64.76 MiB 合成视频验证上传、Qt 播放及撤销。超限提示显示文件实际大小。
+- 定位到本机 Qt FFmpeg 后端发生音频声道转换错误。客户端优先使用已部署的 Windows Media Foundation 插件。在实际展示端用有声素材验证 Realtek 输出收到信号，撤销后音频峰值归零。用户之前上传的原片草稿可直接重新发布。
+
+## 本机环境
+
+| 项 | 实测状态 |
+| --- | --- |
+| Windows / Git | Windows 11 家庭版 x64，Build 26100。Git 2.49.0。 |
+| Qt | Qt 6.9.1 MinGW 64，Qt Creator 17.0.0，Widgets、Network、Multimedia、MultimediaWidgets 与 FFmpeg 插件可用。Qt 6.8.3 目录存在，本轮使用 6.9.1。 |
+| C++ | 配套 GNU 13.1.0 已编译并运行。PATH 上是另一套 MinGW。Visual Studio 2022 有 14.36、14.44 MSVC 工具集，本轮未用该套构建。 |
+| CMake / Ninja | CMake 4.0.3、Ninja 1.12.1，已实际使用。 |
+| Java / Maven | 默认 `JAVA_HOME` 与 PATH 是 JDK 8u251。启动和构建用进程级 JDK 17.0.19，Maven 3.9.16。JDK 21 目录存在。 |
+| Node / npm | 24.16.0 / 11.13.0，前端安装并构建成功。 |
+| MySQL | 已装 8.0.33，系统服务运行在 3306。本项目独立实例 13306 已导入数据，若依连接通过。 |
+| Redis / Memurai | 原生 Windows Redis 3.0.504 服务已停。现有 Memurai 服务在 6379。本项目独立 Memurai 4.2.0，兼容 API 7.4.3，16379 实测 PONG 并承载若依会话。 |
+| Docker / WSL | Docker CLI 29.5.3 存在，引擎未运行。WSL 已列出 Ubuntu 和 Docker Desktop 发行版，检查时都处于停止状态。原生开发路径无需启动它们。 |
+
+工具链路径、当前账号文件和重启方式见 [README](../README.md)。开发端口 5173、8080、13306 与 16379 使用回环地址。
+
+首次启动产生的上游默认日志留在 `D:\home\ruoyi\logs`。重启后已确认项目日志写入 `.local/logs`。Windows 持有运行中的后端 JAR 时会阻止 Maven 重打包，已切换为先构建、再运行 `.local` 中的副本。
+
+## 下一步
+
+开展双客户端验证，包括同一条通知在两个 Qt 实例上的发布、更新与撤销。[MP4 演示步骤](../README.md#亲手演示-mp4-发布)、[图片演示步骤](../README.md#亲手演示图片发布) 和 [文字演示步骤](../README.md#亲手演示文字发布) 可用于回归。
+
+待验证双客户端状态同步、离线恢复和另一台物理机运行。

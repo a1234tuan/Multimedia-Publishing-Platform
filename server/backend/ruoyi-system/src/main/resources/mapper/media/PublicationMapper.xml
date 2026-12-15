@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+    "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.ruoyi.media.mapper.PublicationMapper">
+    <resultMap id="publication" type="com.ruoyi.media.domain.Publication">
+        <constructor>
+            <idArg column="id" javaType="_long"/>
+            <arg column="title" javaType="String"/>
+            <arg column="type" javaType="String"/>
+            <arg column="content" javaType="String"/>
+            <arg column="status" javaType="String"/>
+            <arg column="version" javaType="_int"/>
+            <arg column="resource_id" javaType="String"/>
+            <arg column="published_at" javaType="java.time.Instant"/>
+            <arg column="updated_at" javaType="java.time.Instant"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="mediaAsset" type="com.ruoyi.media.domain.MediaAsset">
+        <constructor>
+            <idArg column="id" javaType="String"/>
+            <arg column="content_type" javaType="String"/>
+            <arg column="size_bytes" javaType="_long"/>
+        </constructor>
+    </resultMap>
+
+    <sql id="columns">id, title, type, content, status, version, resource_id, published_at, updated_at</sql>
+
+    <select id="selectManaged" resultMap="publication">
+        SELECT <include refid="columns"/>
+        FROM media_publication
+        ORDER BY id DESC
+    </select>
+
+    <select id="selectPublished" resultMap="publication">
+        SELECT <include refid="columns"/>
+        FROM media_publication
+        WHERE status = 'published'
+        ORDER BY published_at DESC, id DESC
+    </select>
+
+    <insert id="insertDraft">
+        INSERT INTO media_publication (title, content, created_by)
+        VALUES (#{title}, #{content}, #{author})
+    </insert>
+
+    <insert id="insertAsset">
+        INSERT INTO media_asset (id, content_type, size_bytes)
+        VALUES (#{id}, #{contentType}, #{sizeBytes})
+    </insert>
+
+    <insert id="insertMediaDraft">
+        INSERT INTO media_publication (title, content, created_by, type, resource_id)
+        VALUES (#{title}, #{content}, #{author}, #{type}, #{resourceId})
+    </insert>
+
+    <select id="selectResourceId" resultType="String">
+        SELECT resource_id FROM media_publication WHERE id = #{publicationId}
+    </select>
+
+    <select id="selectPublishedAsset" resultMap="mediaAsset">
+        SELECT a.id, a.content_type, a.size_bytes
+        FROM media_asset a
+        WHERE a.id = #{resourceId}
+          AND EXISTS (
+            SELECT 1 FROM media_publication p
+            WHERE p.resource_id = a.id AND p.status = 'published'
+          )
+    </select>
+
+    <update id="updateContent">
+        UPDATE media_publication
+        SET title = #{title}, content = #{content},
+            version = version + 1, updated_at = CURRENT_TIMESTAMP(6)
+        WHERE id = #{id} AND type = #{type} AND version = #{expectedVersion}
+    </update>
+
+    <update id="transition">
+        UPDATE media_publication
+        SET status = #{newStatus},
+            published_at = CASE WHEN #{newStatus} = 'published' THEN CURRENT_TIMESTAMP(6) ELSE NULL END,
+            version = version + 1, updated_at = CURRENT_TIMESTAMP(6)
+        WHERE id = #{id} AND status = #{previousStatus}
+          AND version = #{expectedVersion}
+    </update>
+</mapper>

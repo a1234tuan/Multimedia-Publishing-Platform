@@ -1,0 +1,16 @@
+server.address=127.0.0.1
+server.port=8080
+ruoyi.profile=D:/Multimedia-Publishing-Platform/.local/uploads
+media.storage.root=D:/Multimedia-Publishing-Platform/.local/media
+media.ffprobe.executable=ffprobe
+logging.file.path=D:/Multimedia-Publishing-Platform/.local/logs
+spring.datasource.druid.master.url=jdbc:mysql://127.0.0.1:13306/multimedia_publish?characterEncoding=UTF-8&serverTimezone=Asia/Shanghai&sslMode=REQUIRED
+spring.datasource.druid.master.username=multimedia_app
+spring.datasource.druid.master.password=${MULTIMEDIA_DB_PASSWORD}
+spring.datasource.druid.stat-view-servlet.enabled=false
+spring.data.redis.host=127.0.0.1
+spring.data.redis.port=16379
+spring.data.redis.password=${MULTIMEDIA_REDIS_PASSWORD}
+token.secret=${MULTIMEDIA_TOKEN_SECRET}
+springdoc.api-docs.enabled=false
+springdoc.swagger-ui.enabled=false

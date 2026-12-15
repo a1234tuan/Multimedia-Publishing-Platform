@@ -1,0 +1,32 @@
+package com.ruoyi.media.mapper;
+
+import java.util.List;
+import org.apache.ibatis.annotations.Param;
+import com.ruoyi.media.domain.MediaAsset;
+import com.ruoyi.media.domain.Publication;
+
+public interface PublicationMapper
+{
+    List<Publication> selectManaged();
+
+    List<Publication> selectPublished();
+
+    int insertDraft(@Param("title") String title, @Param("content") String content,
+                    @Param("author") String author);
+
+    int insertAsset(MediaAsset asset);
+
+    int insertMediaDraft(@Param("title") String title, @Param("content") String content,
+                         @Param("author") String author, @Param("type") String type,
+                         @Param("resourceId") String resourceId);
+
+    String selectResourceId(long publicationId);
+
+    MediaAsset selectPublishedAsset(String resourceId);
+
+    int updateContent(@Param("id") long id, @Param("expectedVersion") int expectedVersion,
+                      @Param("type") String type, @Param("title") String title, @Param("content") String content);
+
+    int transition(@Param("id") long id, @Param("expectedVersion") int expectedVersion,
+                   @Param("previousStatus") String previousStatus, @Param("newStatus") String newStatus);
+}

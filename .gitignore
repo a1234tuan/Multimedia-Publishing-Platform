@@ -1,0 +1,12 @@
+/.local/
+/.codegraph/
+/.cursor/rules/codegraph.mdc
+/build/
+/qt-client/build*/
+/qt-client/CMakeUserPresets.json
+/.vscode/
+*.user
+*.log
+*.local.properties
+.env.local
+.env.*.local

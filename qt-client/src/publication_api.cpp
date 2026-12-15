@@ -1,0 +1,285 @@
+#include "publication_api.h"
+
+#include <QBuffer>
+#include <QDir>
+#include <QImageReader>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QNetworkReply>
+#include <QNetworkRequest>
+#include <QSet>
+#include <QTimer>
+
+#include <memory>
+
+PublicationApi::PublicationApi(const QUrl &server, QObject *parent)
+    : QObject(parent), m_server(server)
+{
+}
+
+void PublicationApi::requestCaptcha()
+{
+    m_captchaUuid.clear();
+    send(QStringLiteral("/captchaImage"), std::nullopt, [this](const Response &response) {
+        if (!response.error.isEmpty()) {
+            emit captchaFailed(response.error);
+            return;
+        }
+
+        const bool enabled = response.json.value(QStringLiteral("captchaEnabled")).toBool(true);
+        const auto image = QByteArray::fromBase64(response.json.value(QStringLiteral("img")).toString().toLatin1());
+        m_captchaUuid = response.json.value(QStringLiteral("uuid")).toString();
+        if (enabled && (m_captchaUuid.isEmpty() || image.isEmpty())) {
+            emit captchaFailed(QStringLiteral("服务端返回的验证码无效"));
+            return;
+        }
+        emit captchaReady(enabled, image);
+    });
+}
+
+void PublicationApi::signIn(const QString &username, const QString &password, const QString &answer)
+{
+    const QJsonObject credentials{
+        {QStringLiteral("username"), username},
+        {QStringLiteral("password"), password},
+        {QStringLiteral("code"), answer},
+        {QStringLiteral("uuid"), m_captchaUuid}
+    };
+    send(QStringLiteral("/login"), credentials, [this](const Response &response) {
+        if (!response.error.isEmpty()) {
+            emit signInFailed(response.error);
+            return;
+        }
+
+        m_token = response.json.value(QStringLiteral("token")).toString().toLatin1();
+        if (m_token.isEmpty()) {
+            emit signInFailed(QStringLiteral("服务端未返回登录令牌"));
+            return;
+        }
+        emit signedIn();
+    });
+}
+
+void PublicationApi::setSessionToken(const QByteArray &token)
+{
+    m_token = token;
+}
+
+void PublicationApi::fetchPublications()
+{
+    send(QStringLiteral("/api/display/publications"), std::nullopt,
+         [this](const Response &response) { readPublications(response); });
+}
+
+QNetworkRequest PublicationApi::makeRequest(const QString &path, const QByteArray &accept) const
+{
+    QUrl url = m_server;
+    url.setPath(path);
+    QNetworkRequest request(url);
+    request.setRawHeader("Accept", accept);
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+    request.setTransferTimeout(8000);
+    if (!m_token.isEmpty()) {
+        request.setRawHeader("Authorization", "Bearer " + m_token);
+    }
+    return request;
+}
+
+void PublicationApi::send(const QString &path, const std::optional<QJsonObject> &body,
+                          std::function<void(const Response &)> onFinished)
+{
+    auto request = makeRequest(path, "application/json");
+
+    QNetworkReply *reply = nullptr;
+    if (body) {
+        request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
+        reply = m_network.post(request, QJsonDocument(*body).toJson(QJsonDocument::Compact));
+    } else {
+        reply = m_network.get(request);
+    }
+
+    QTimer::singleShot(10000, reply, [reply] { reply->abort(); });
+    connect(reply, &QNetworkReply::finished, this, [reply, onFinished = std::move(onFinished)] {
+        reply->deleteLater();
+        Response response;
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        if (reply->error() != QNetworkReply::NoError || status != 200) {
+            response.code = status;
+            response.error = status ? QStringLiteral("HTTP %1").arg(status) : reply->errorString();
+        } else {
+            response.json = QJsonDocument::fromJson(reply->readAll()).object();
+            response.code = response.json.value(QStringLiteral("code")).toInt();
+            if (response.code != 200) {
+                response.error = response.json.value(QStringLiteral("msg")).toString(
+                    QStringLiteral("服务端响应格式无效"));
+            }
+        }
+        onFinished(response);
+    });
+}
+
+void PublicationApi::readPublications(const Response &response)
+{
+    if (response.code == 401 || response.code == 403) {
+        m_token.clear();
+        emit sessionEnded(response.code == 401 ? QStringLiteral("会话已失效，请重新登录")
+                                               : QStringLiteral("当前账号没有展示权限"));
+        return;
+    }
+    if (!response.error.isEmpty()) {
+        emit syncFailed(response.error);
+        return;
+    }
+
+    const auto data = response.json.value(QStringLiteral("data"));
+    if (!data.isArray()) {
+        emit syncFailed(QStringLiteral("发布列表格式无效"));
+        return;
+    }
+
+    QList<PublicationItem> publications;
+    QSet<QString> ids;
+    for (const auto &item : data.toArray()) {
+        const auto row = item.toObject();
+        const auto id = row.value(QStringLiteral("id")).toString();
+        const auto title = row.value(QStringLiteral("title")).toString();
+        const auto content = row.value(QStringLiteral("content"));
+        const auto version = row.value(QStringLiteral("version")).toInteger(-1);
+        const auto type = row.value(QStringLiteral("type")).toString();
+        const QUuid resourceId(row.value(QStringLiteral("resourceId")).toString());
+        const bool validText = type == QStringLiteral("text") && !content.toString().isEmpty() && resourceId.isNull();
+        const bool validMedia = (type == QStringLiteral("image") || type == QStringLiteral("video"))
+            && !resourceId.isNull();
+        if (id.isEmpty() || ids.contains(id) || title.isEmpty() || !content.isString()
+            || version < 1 || (!validText && !validMedia)) {
+            emit syncFailed(QStringLiteral("发布列表包含无效通知"));
+            return;
+        }
+        ids.insert(id);
+        publications.append({ id, title, content.toString(), type, version, resourceId });
+    }
+    emit publicationsReady(publications);
+}
+
+void PublicationApi::fetchImage(const QUuid &resourceId)
+{
+    constexpr qint64 maxImageBytes = 8 * 1024 * 1024;
+    cancelImage();
+    const QString path = QStringLiteral("/api/display/assets/") + resourceId.toString(QUuid::WithoutBraces);
+    QNetworkReply *reply = m_network.get(makeRequest(path, "image/png, image/jpeg"));
+    m_imageReply = reply;
+    reply->setReadBufferSize(128 * 1024);
+    QTimer::singleShot(10000, reply, [reply] { reply->abort(); });
+
+    const auto payload = std::make_shared<QByteArray>();
+    connect(reply, &QNetworkReply::readyRead, this, [reply, payload] {
+        payload->append(reply->read(maxImageBytes + 1 - payload->size()));
+        if (payload->size() > maxImageBytes) {
+            reply->abort();
+        }
+    });
+
+    connect(reply, &QNetworkReply::finished, this, [this, reply, resourceId, payload] {
+        reply->deleteLater();
+        if (reply != m_imageReply) {
+            return;
+        }
+        m_imageReply = nullptr;
+        if (payload->size() <= maxImageBytes && reply->bytesAvailable() > 0) {
+            payload->append(reply->read(maxImageBytes + 1 - payload->size()));
+        }
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const auto length = reply->header(QNetworkRequest::ContentLengthHeader);
+        if (reply->error() != QNetworkReply::NoError || status != 200 || payload->size() > maxImageBytes
+            || (length.isValid() && length.toLongLong() != payload->size())) {
+            emit imageFailed(resourceId, QStringLiteral("图片下载失败"));
+            return;
+        }
+
+        const auto contentType = reply->header(QNetworkRequest::ContentTypeHeader).toByteArray();
+        if (contentType != "image/png" && contentType != "image/jpeg") {
+            emit imageFailed(resourceId, QStringLiteral("服务端响应的图片格式无效"));
+            return;
+        }
+        QBuffer bytes(payload.get());
+        bytes.open(QIODevice::ReadOnly);
+        QImageReader reader(&bytes, contentType.mid(6));
+        reader.setAutoTransform(true);
+        const QImage image = reader.read();
+        if (image.isNull()) {
+            emit imageFailed(resourceId, QStringLiteral("图片解码失败"));
+            return;
+        }
+        emit imageReady(resourceId, image);
+    });
+}
+
+void PublicationApi::cancelImage()
+{
+    if (m_imageReply) {
+        auto *reply = m_imageReply;
+        m_imageReply = nullptr;
+        reply->abort();
+    }
+}
+
+void PublicationApi::fetchVideo(const QUuid &resourceId)
+{
+    constexpr qint64 maxVideoBytes = 100 * 1024 * 1024;
+    cancelVideo();
+    const auto file = std::make_shared<QTemporaryFile>(
+        QDir(QDir::tempPath()).filePath(QStringLiteral("multimedia-display-XXXXXX.mp4")));
+    if (!file->open()) {
+        emit videoFailed(resourceId, QStringLiteral("无法创建视频临时文件"));
+        return;
+    }
+
+    const QString path = QStringLiteral("/api/display/assets/") + resourceId.toString(QUuid::WithoutBraces);
+    auto request = makeRequest(path, "video/mp4");
+    request.setTransferTimeout(15000);
+    auto *reply = m_network.get(request);
+    m_videoReply = reply;
+    reply->setReadBufferSize(256 * 1024);
+    QTimer::singleShot(120000, reply, [reply] { reply->abort(); });
+
+    const auto writeAvailable = [reply, file] {
+        const auto bytes = reply->readAll();
+        return file->pos() + bytes.size() <= maxVideoBytes && file->write(bytes) == bytes.size();
+    };
+    connect(reply, &QNetworkReply::readyRead, this, [reply, writeAvailable] {
+        if (!writeAvailable()) {
+            reply->abort();
+        }
+    });
+    connect(reply, &QNetworkReply::downloadProgress, this, [this, reply, resourceId](qint64 received, qint64 total) {
+        if (reply == m_videoReply) {
+            emit videoProgress(resourceId, received, total);
+        }
+    });
+    connect(reply, &QNetworkReply::finished, this, [this, reply, resourceId, file, writeAvailable] {
+        reply->deleteLater();
+        if (reply != m_videoReply) {
+            return;
+        }
+        m_videoReply = nullptr;
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const auto contentType = reply->header(QNetworkRequest::ContentTypeHeader).toByteArray();
+        const qint64 expectedBytes = reply->header(QNetworkRequest::ContentLengthHeader).toLongLong();
+        if (reply->error() != QNetworkReply::NoError || status != 200 || contentType != "video/mp4"
+            || !writeAvailable() || expectedBytes < 1 || expectedBytes != file->pos() || !file->flush()) {
+            emit videoFailed(resourceId, QStringLiteral("视频下载失败，请检查连接后立即同步重试"));
+            return;
+        }
+        file->close();
+        emit videoReady(resourceId, file);
+    });
+}
+
+void PublicationApi::cancelVideo()
+{
+    if (m_videoReply) {
+        auto *reply = m_videoReply;
+        m_videoReply = nullptr;
+        reply->abort();
+    }
+}

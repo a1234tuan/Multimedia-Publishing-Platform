@@ -1,6 +1,7 @@
 #include "publication_api.h"
 
 #include <QBuffer>
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QImageReader>
@@ -43,6 +44,39 @@ QUrl PublicationApi::server() const
     return m_server;
 }
 
+QString PublicationApi::deriveTerminalId(const QString &terminalName)
+{
+    const QByteArray digest = QCryptographicHash::hash(
+        terminalName.trimmed().toUtf8(), QCryptographicHash::Sha256).toHex();
+    return QStringLiteral("term-") + QString::fromLatin1(digest.left(12));
+}
+
+void PublicationApi::setTerminal(const QString &terminalId, const QString &terminalName)
+{
+    const QString cleanName = terminalName.trimmed();
+    const QString cleanId = terminalId.trimmed().isEmpty() && !cleanName.isEmpty()
+        ? deriveTerminalId(cleanName)
+        : terminalId.trimmed();
+    if (cleanId != m_terminalId) {
+        cancelImage();
+        cancelVideo();
+        m_images.clear();
+        m_videos.clear();
+    }
+    m_terminalId = cleanId;
+    m_terminalName = cleanName;
+}
+
+QString PublicationApi::terminalId() const
+{
+    return m_terminalId;
+}
+
+QString PublicationApi::terminalName() const
+{
+    return m_terminalName;
+}
+
 void PublicationApi::setServer(const QUrl &server)
 {
     QUrl normalized = server;
@@ -56,6 +90,11 @@ void PublicationApi::setServer(const QUrl &server)
     }
     cancelImage();
     cancelVideo();
+    if (m_heartbeatReply) {
+        auto *hb = m_heartbeatReply;
+        m_heartbeatReply = nullptr;
+        hb->abort();
+    }
     m_captchaUuid.clear();
     m_token.clear();
     m_images.clear();
@@ -66,6 +105,15 @@ void PublicationApi::setServer(const QUrl &server)
 void PublicationApi::signOut()
 {
     if (!m_token.isEmpty()) {
+        if (!m_terminalId.isEmpty()) {
+            const QJsonObject payload{{QStringLiteral("terminalId"), m_terminalId}};
+            auto offlineReq = makeRequest(QStringLiteral("/api/display/offline"), "application/json");
+            offlineReq.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
+            QNetworkReply *offlineReply = m_network.post(
+                offlineReq, QJsonDocument(payload).toJson(QJsonDocument::Compact));
+            QTimer::singleShot(2500, offlineReply, [offlineReply] { offlineReply->abort(); });
+            connect(offlineReply, &QNetworkReply::finished, offlineReply, &QObject::deleteLater);
+        }
         auto request = makeRequest(QStringLiteral("/logout"), "application/json");
         request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
         QNetworkReply *reply = m_network.post(request, QByteArray());
@@ -74,10 +122,40 @@ void PublicationApi::signOut()
     }
     cancelImage();
     cancelVideo();
+    if (m_heartbeatReply) {
+        auto *hb = m_heartbeatReply;
+        m_heartbeatReply = nullptr;
+        hb->abort();
+    }
     m_captchaUuid.clear();
     m_token.clear();
     m_images.clear();
     m_videos.clear();
+}
+
+bool PublicationApi::sendHeartbeat(const QString &currentTitle)
+{
+    if (m_token.isEmpty() || m_terminalId.isEmpty() || m_terminalName.isEmpty() || m_heartbeatReply) {
+        return false;
+    }
+    const QJsonObject payload{
+        {QStringLiteral("terminalId"), m_terminalId},
+        {QStringLiteral("terminalName"), m_terminalName},
+        {QStringLiteral("currentTitle"), currentTitle.left(120)}
+    };
+    auto request = makeRequest(QStringLiteral("/api/display/heartbeat"), "application/json");
+    request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
+    request.setTransferTimeout(4000);
+    QNetworkReply *reply = m_network.post(request, QJsonDocument(payload).toJson(QJsonDocument::Compact));
+    m_heartbeatReply = reply;
+    QTimer::singleShot(4500, reply, [reply] { reply->abort(); });
+    connect(reply, &QNetworkReply::finished, this, [this, reply] {
+        reply->deleteLater();
+        if (reply == m_heartbeatReply) {
+            m_heartbeatReply = nullptr;
+        }
+    });
+    return true;
 }
 
 void PublicationApi::requestCaptcha()
@@ -131,10 +209,21 @@ void PublicationApi::setSessionToken(const QByteArray &token)
 void PublicationApi::fetchPublications()
 {
     send(QStringLiteral("/api/display/publications"), std::nullopt,
-         [this](const Response &response) { readPublications(response); });
+         [this](const Response &response) { readPublications(response); },
+         terminalQuery());
 }
 
-QNetworkRequest PublicationApi::makeRequest(const QString &path, const QByteArray &accept) const
+QUrlQuery PublicationApi::terminalQuery() const
+{
+    QUrlQuery query;
+    if (!m_terminalId.isEmpty()) {
+        query.addQueryItem(QStringLiteral("terminalId"), m_terminalId);
+    }
+    return query;
+}
+
+QNetworkRequest PublicationApi::makeRequest(const QString &path, const QByteArray &accept,
+                                            const QUrlQuery &query) const
 {
     QUrl url = m_server;
     QString basePath = url.path();
@@ -142,6 +231,9 @@ QNetworkRequest PublicationApi::makeRequest(const QString &path, const QByteArra
         basePath.chop(1);
     }
     url.setPath(basePath + path);
+    if (!query.isEmpty()) {
+        url.setQuery(query);
+    }
     QNetworkRequest request(url);
     request.setRawHeader("Accept", accept);
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
@@ -153,9 +245,10 @@ QNetworkRequest PublicationApi::makeRequest(const QString &path, const QByteArra
 }
 
 void PublicationApi::send(const QString &path, const std::optional<QJsonObject> &body,
-                          std::function<void(const Response &)> onFinished)
+                          std::function<void(const Response &)> onFinished,
+                          const QUrlQuery &query)
 {
-    auto request = makeRequest(path, "application/json");
+    auto request = makeRequest(path, "application/json", query);
 
     QNetworkReply *reply = nullptr;
     if (body) {
@@ -232,7 +325,8 @@ void PublicationApi::readPublications(const Response &response)
             publishedAssets.insert(resourceId);
         }
         const auto publishedAt = row.value(QStringLiteral("publishedAt")).toString();
-        publications.append({ id, title, content.toString(), type, version, resourceId, publishedAt });
+        const bool targeted = !row.value(QStringLiteral("targetTerminalId")).toString().isEmpty();
+        publications.append({ id, title, content.toString(), type, version, resourceId, publishedAt, targeted });
     }
     removeUnpublishedMedia(publishedAssets);
     emit publicationsReady(publications);
@@ -265,7 +359,7 @@ void PublicationApi::fetchImage(const QUuid &resourceId)
 
     const QString path = QStringLiteral("/api/display/assets/") + id;
     qCDebug(mediaCacheLog).noquote() << "image download" << id;
-    QNetworkReply *reply = m_network.get(makeRequest(path, "image/png, image/jpeg"));
+    QNetworkReply *reply = m_network.get(makeRequest(path, "image/png, image/jpeg", terminalQuery()));
     m_imageReply = reply;
     reply->setReadBufferSize(128 * 1024);
     QTimer::singleShot(10000, reply, [reply] { reply->abort(); });
@@ -355,7 +449,7 @@ void PublicationApi::fetchVideo(const QUuid &resourceId)
     }
 
     const QString path = QStringLiteral("/api/display/assets/") + id;
-    auto request = makeRequest(path, "video/mp4");
+    auto request = makeRequest(path, "video/mp4", terminalQuery());
     request.setTransferTimeout(15000);
     qCDebug(mediaCacheLog).noquote() << "video download" << id;
     auto *reply = m_network.get(request);

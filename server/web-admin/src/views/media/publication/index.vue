@@ -14,7 +14,15 @@
       <el-table-column label="类型" width="86">
         <template #default="{ row }">{{ typeLabels[row.type] }}</template>
       </el-table-column>
-      <el-table-column label="正文或媒体说明" prop="content" min-width="220" show-overflow-tooltip />
+      <el-table-column label="正文或媒体说明" prop="content" min-width="200" show-overflow-tooltip />
+      <el-table-column label="发布范围" width="160" show-overflow-tooltip>
+        <template #default="{ row }">
+          <el-tag v-if="row.targetTerminalId" type="warning" effect="light">
+            定向：{{ row.targetTerminalName || row.targetTerminalId }}
+          </el-tag>
+          <el-tag v-else type="primary" effect="plain">全部终端</el-tag>
+        </template>
+      </el-table-column>
       <el-table-column label="状态" width="100">
         <template #default="{ row }">
           <el-tag :type="row.status === 'published' ? 'success' : 'info'">
@@ -79,6 +87,17 @@
         <el-form-item label="通知标题" prop="title">
           <el-input ref="titleInput" v-model="form.title" maxlength="120" />
         </el-form-item>
+        <el-form-item label="发布范围">
+          <el-select v-model="form.targetTerminalId" placeholder="全部终端（广播）" style="width: 100%">
+            <el-option label="全部终端（广播）" value="" />
+            <el-option
+              v-for="item in terminals"
+              :key="item.terminalId"
+              :label="`${item.terminalName}（${item.online ? '在线' : '离线'} · ${item.terminalId}）`"
+              :value="item.terminalId"
+            />
+          </el-select>
+        </el-form-item>
         <el-form-item :label="uploadRule ? typeLabels[form.type] + '说明（可选）' : '通知正文'" prop="content">
           <el-input v-model="form.content" type="textarea" :rows="5" maxlength="10000" />
         </el-form-item>
@@ -115,10 +134,12 @@
 import { computed, nextTick, onBeforeUnmount, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { editMedia, editText, listPublications, publishNotice, saveDraft, saveMediaDraft, withdrawNotice } from '@/api/media/publication'
+import { listTerminals } from '@/api/media/terminal'
 
 const query = reactive({ pageNum: 1, pageSize: 10 })
 const rows = ref([])
 const total = ref(0)
+const terminals = ref([])
 const loading = ref(false)
 const changing = ref(false)
 const editorOpen = ref(false)
@@ -165,11 +186,28 @@ async function load() {
   }
 }
 
+async function loadTerminals() {
+  try {
+    const res = await listTerminals()
+    terminals.value = res?.data?.terminals ?? []
+  } catch {
+    terminals.value = []
+  }
+}
+
 function openEditor(row) {
   clearMedia()
+  loadTerminals()
   form.value = row
-    ? { id: row.id, expectedVersion: row.version, title: row.title, content: row.content, type: row.type }
-    : { title: '', content: '', type: 'text' }
+    ? {
+        id: row.id,
+        expectedVersion: row.version,
+        title: row.title,
+        content: row.content,
+        type: row.type,
+        targetTerminalId: row.targetTerminalId || ''
+      }
+    : { title: '', content: '', type: 'text', targetTerminalId: '' }
   editorOpen.value = true
   nextTick(() => editorForm.value?.clearValidate())
 }
@@ -207,9 +245,10 @@ async function save() {
     const valid = await editorForm.value.validate().catch(() => false)
     if (!valid) return
 
-    const { id, expectedVersion, title, content, type } = form.value
+    const { id, expectedVersion, title, content, type, targetTerminalId } = form.value
+    const normalizedTarget = targetTerminalId || null
     if (id) {
-      const data = { title, content, expectedVersion }
+      const data = { title, content, expectedVersion, targetTerminalId: normalizedTarget }
       if (uploadRule.value) await editMedia(type, id, data)
       else await editText(id, data)
       ElMessage.success('已保存修改')
@@ -219,9 +258,9 @@ async function save() {
           ElMessage.warning('请先选择' + typeLabels[type] + '文件')
           return
         }
-        await saveMediaDraft(type, title, content, mediaFile.value)
+        await saveMediaDraft(type, title, content, mediaFile.value, normalizedTarget)
       } else {
-        await saveDraft({ title, content })
+        await saveDraft({ title, content, targetTerminalId: normalizedTarget })
       }
       query.pageNum = 1
       ElMessage.success('已保存为草稿')

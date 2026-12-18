@@ -29,8 +29,11 @@
 | PUT | `/media/publication/{id}/video` | 修改视频通知的标题和说明 | `media:publication:edit` |
 | POST | `/media/publication/{id}/publish` | 校验并发布草稿 | `media:publication:publish` |
 | POST | `/media/publication/{id}/withdraw` | 退回草稿 | `media:publication:withdraw` |
-| GET | `/api/display/publications` | 已发布文字、图片和视频通知的完整快照 | `media:display:read` |
-| GET | `/api/display/assets/{resourceId}` | 下载仍处于发布状态的媒体 | `media:display:read` |
+| GET | `/media/terminal/list` | 管理端查看所有已接入终端及在线/离线统计 | `media:terminal:list` 或 `media:publication:list` |
+| GET | `/api/display/publications` | 已发布文字、图片和视频通知的完整快照（支持 `?terminalId=` 过滤定向内容） | `media:display:read` |
+| GET | `/api/display/assets/{resourceId}` | 下载仍处于发布状态的媒体（支持 `?terminalId=` 校验定向归属） | `media:display:read` |
+| POST | `/api/display/heartbeat` | 展示终端每 5 秒上报心跳与当前展示标题 | `media:display:read` |
+| POST | `/api/display/offline` | 展示终端退出登录时上报主动离线 | `media:display:read` |
 
 后台列表接受 `pageNum`、`pageSize`，返回若依分页结构 `code`、`rows`、`total`。列表行包含 `content`、`status`、`version` 等编辑所需字段。写操作返回若依 `code` 和 `msg`，管理端在写成功后重读列表。创建提交 `title` 与 `content`，编辑额外提交 `expectedVersion`，发布与撤销只提交 `expectedVersion`。
 
@@ -61,3 +64,11 @@
 - `media_asset` 保存资源 UUID、实际类型和长度。图片限制 PNG 和 JPEG、8 MiB、单边 8192 像素及总像素 1600 万。服务端验证内容后把文件放在独立的私有目录。编辑图片说明沿用同一资源编号。
 
 视频限制为带视频轨道的 `.mp4`，上限 100 MiB。后端在存储前调用 `ffprobe` 检查容器与视频轨道。视频 GET 返回 `video/mp4`。Qt 异步写入一个临时文件，对完整下载检查字节数，再用 Qt Multimedia 播放。
+
+## 终端心跳监控与定向发布（Phase 5 拓展）
+
+- 新增 `media_terminal` 表，保存 `terminal_id`（主键，1–64 位 ASCII）、`terminal_name`（1–80 字）、`client_ip`、`current_title`（当前展示标题）、`logged_out`（主动退出标记）、`last_seen_at`、`created_at`。
+- `media_publication` 新增可空列 `target_terminal_id`：`NULL` 表示向全部终端广播；非空时仅对匹配 `terminalId` 的终端可见，且对应媒体资源接口 `/api/display/assets/{resourceId}?terminalId=` 同样校验定向归属，非目标终端返回 HTTP 404。
+- 新建/编辑文字、图片、视频通知接口均支持可选字段 `targetTerminalId`。
+- 终端在线状态由数据库侧实时计算 `idle_seconds = TIMESTAMPDIFF(SECOND, last_seen_at, CURRENT_TIMESTAMP(6))`，满足 `logged_out = 0` 且 `idle_seconds <= 15` 判定为在线，否则判定为离线（“已退出”或“心跳超时”）。
+- Qt 登录页支持配置“终端名”，按名称 SHA-256 前 12 位生成稳定 `term-<hex>` 终端编号（也可通过环境变量 `RUOYI_TERMINAL_NAME`/`RUOYI_TERMINAL_ID` 指定），上线后每 5 秒上报心跳，切换画面立即上报最新标题，点击退出登录主动上报离线。

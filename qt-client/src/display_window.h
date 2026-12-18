@@ -20,6 +20,8 @@ class DisplayWindow final : public QWidget
 public:
     explicit DisplayWindow(const QByteArray &sessionToken = {},
                            const QString &serverOverride = {},
+                           const QString &terminalNameOverride = {},
+                           const QString &terminalIdOverride = {},
                            QWidget *parent = nullptr);
 
 protected:
@@ -37,11 +39,14 @@ private:
     QWidget *createLoginPage();
     QWidget *createDisplayPage();
     bool applyServerInput();
+    bool applyTerminalInput();
     void loadCaptcha();
     void submitLogin();
     void signOutToLogin();
     void showLogin(const QString &message);
     void startDisplay();
+    void sendHeartbeatNow();
+    QString currentDisplayedTitle() const;
     void refresh(bool manual = false);
     void showPublications(const QList<PublicationItem> &publications);
     void finishRefresh();
@@ -56,6 +61,9 @@ private:
 
     PublicationApi m_api;
     QTimer m_timer;
+    QTimer m_heartbeatTimer;
+    QString m_explicitTerminalId;
+    QString m_reportedTitle;
     QList<PublicationItem> m_publications;
     QUuid m_imageId;
     QImage m_image;
@@ -72,6 +80,7 @@ private:
 
     QStackedWidget *m_pages;
     QLineEdit *m_serverInput;
+    QLineEdit *m_terminalInput;
     QLineEdit *m_username;
     QLineEdit *m_password;
     QLineEdit *m_answer;
@@ -81,6 +90,7 @@ private:
     QPushButton *m_reloadCaptcha;
 
     QWidget *m_sidebar;
+    QLabel *m_terminalBadge;
     QLabel *m_connectionBadge;
     QLabel *m_syncStatus;
     QLabel *m_listCountBadge;
@@ -89,6 +99,7 @@ private:
     QPushButton *m_logoutButton;
     QListWidget *m_list;
     QLabel *m_title;
+    QLabel *m_scopeBadge;
     QLabel *m_typeBadge;
     QLabel *m_metaLabel;
     QWidget *m_mediaStage;

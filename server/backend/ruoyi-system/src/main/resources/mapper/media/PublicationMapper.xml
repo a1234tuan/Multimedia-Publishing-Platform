@@ -11,6 +11,8 @@
             <arg column="status" javaType="String"/>
             <arg column="version" javaType="_int"/>
             <arg column="resource_id" javaType="String"/>
+            <arg column="target_terminal_id" javaType="String"/>
+            <arg column="target_terminal_name" javaType="String"/>
             <arg column="published_at" javaType="java.time.Instant"/>
             <arg column="updated_at" javaType="java.time.Instant"/>
         </constructor>
@@ -24,24 +26,32 @@
         </constructor>
     </resultMap>
 
-    <sql id="columns">id, title, type, content, status, version, resource_id, published_at, updated_at</sql>
+    <sql id="columns">
+        p.id, p.title, p.type, p.content, p.status, p.version,
+        p.resource_id, p.target_terminal_id, t.terminal_name AS target_terminal_name,
+        p.published_at, p.updated_at
+    </sql>
 
     <select id="selectManaged" resultMap="publication">
         SELECT <include refid="columns"/>
-        FROM media_publication
-        ORDER BY id DESC
+        FROM media_publication p
+        LEFT JOIN media_terminal t ON p.target_terminal_id = t.terminal_id
+        ORDER BY p.id DESC
     </select>
 
     <select id="selectPublished" resultMap="publication">
         SELECT <include refid="columns"/>
-        FROM media_publication
-        WHERE status = 'published'
-        ORDER BY published_at DESC, id DESC
+        FROM media_publication p
+        LEFT JOIN media_terminal t ON p.target_terminal_id = t.terminal_id
+        WHERE p.status = 'published'
+          AND (p.target_terminal_id IS NULL
+               OR (#{terminalId} IS NOT NULL AND #{terminalId} != '' AND p.target_terminal_id = #{terminalId}))
+        ORDER BY p.published_at DESC, p.id DESC
     </select>
 
     <insert id="insertDraft">
-        INSERT INTO media_publication (title, content, created_by)
-        VALUES (#{title}, #{content}, #{author})
+        INSERT INTO media_publication (title, content, created_by, target_terminal_id)
+        VALUES (#{title}, #{content}, #{author}, #{targetTerminalId})
     </insert>
 
     <insert id="insertAsset">
@@ -50,8 +60,8 @@
     </insert>
 
     <insert id="insertMediaDraft">
-        INSERT INTO media_publication (title, content, created_by, type, resource_id)
-        VALUES (#{title}, #{content}, #{author}, #{type}, #{resourceId})
+        INSERT INTO media_publication (title, content, created_by, type, resource_id, target_terminal_id)
+        VALUES (#{title}, #{content}, #{author}, #{type}, #{resourceId}, #{targetTerminalId})
     </insert>
 
     <select id="selectResourceId" resultType="String">
@@ -64,14 +74,20 @@
         WHERE a.id = #{resourceId}
           AND EXISTS (
             SELECT 1 FROM media_publication p
-            WHERE p.resource_id = a.id AND p.status = 'published'
+            WHERE p.resource_id = a.id
+              AND p.status = 'published'
+              AND (p.target_terminal_id IS NULL
+                   OR (#{terminalId} IS NOT NULL AND #{terminalId} != '' AND p.target_terminal_id = #{terminalId}))
           )
     </select>
 
     <update id="updateContent">
         UPDATE media_publication
-        SET title = #{title}, content = #{content},
-            version = version + 1, updated_at = CURRENT_TIMESTAMP(6)
+        SET title = #{title},
+            content = #{content},
+            target_terminal_id = #{targetTerminalId},
+            version = version + 1,
+            updated_at = CURRENT_TIMESTAMP(6)
         WHERE id = #{id} AND type = #{type} AND version = #{expectedVersion}
     </update>
 

@@ -14,11 +14,14 @@ export function editText(id, data) {
   return request({ url: `${path}/${id}`, method: 'put', data })
 }
 
-export function saveMediaDraft(type, title, content, file) {
+export function saveMediaDraft(type, title, content, file, targetTerminalId) {
   const data = new FormData()
   data.append('title', title)
   data.append('content', content)
   data.append('file', file)
+  if (targetTerminalId) {
+    data.append('targetTerminalId', targetTerminalId)
+  }
   return request({
     url: path + (type === 'video' ? '/videos' : '/images'),
     method: 'post',

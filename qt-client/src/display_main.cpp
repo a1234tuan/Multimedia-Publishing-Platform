@@ -25,7 +25,9 @@ int main(int argc, char *argv[])
     const auto token = qgetenv("RUOYI_DISPLAY_TOKEN").trimmed();
     qunsetenv("RUOYI_DISPLAY_TOKEN");
     const auto serverOverride = QString::fromUtf8(qgetenv("RUOYI_DISPLAY_SERVER")).trimmed();
-    DisplayWindow window(token, serverOverride);
+    const auto terminalName = QString::fromUtf8(qgetenv("RUOYI_TERMINAL_NAME")).trimmed();
+    const auto terminalId = QString::fromUtf8(qgetenv("RUOYI_TERMINAL_ID")).trimmed();
+    DisplayWindow window(token, serverOverride, terminalName, terminalId);
     window.show();
     return app.exec();
 }

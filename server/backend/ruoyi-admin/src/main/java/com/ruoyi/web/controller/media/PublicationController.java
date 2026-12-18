@@ -47,7 +47,7 @@ public class PublicationController extends BaseController
     @Log(title = "文字通知", businessType = BusinessType.INSERT, isSaveRequestData = false)
     public AjaxResult add(@Valid @RequestBody NewDraft request)
     {
-        publications.saveDraft(request.title(), request.content(), getUsername());
+        publications.saveDraft(request.title(), request.content(), getUsername(), request.targetTerminalId());
         return success();
     }
 
@@ -56,7 +56,8 @@ public class PublicationController extends BaseController
     @Log(title = "编辑文字通知", businessType = BusinessType.UPDATE, isSaveRequestData = false)
     public AjaxResult edit(@PathVariable long id, @Valid @RequestBody EditText request)
     {
-        publications.editText(id, request.expectedVersion(), request.title(), request.content());
+        publications.editText(id, request.expectedVersion(), request.title(), request.content(),
+            request.targetTerminalId());
         return success();
     }
 
@@ -65,7 +66,8 @@ public class PublicationController extends BaseController
     @Log(title = "图片通知", businessType = BusinessType.INSERT, isSaveRequestData = false)
     public AjaxResult addImage(@Valid @ModelAttribute MediaDraft request)
     {
-        publications.saveMediaDraft(request.title(), caption(request.content()), getUsername(), request.file(), "image");
+        publications.saveMediaDraft(request.title(), caption(request.content()), getUsername(),
+            request.file(), "image", request.targetTerminalId());
         return success();
     }
 
@@ -74,7 +76,8 @@ public class PublicationController extends BaseController
     @Log(title = "视频通知", businessType = BusinessType.INSERT, isSaveRequestData = false)
     public AjaxResult addVideo(@Valid @ModelAttribute MediaDraft request)
     {
-        publications.saveMediaDraft(request.title(), caption(request.content()), getUsername(), request.file(), "video");
+        publications.saveMediaDraft(request.title(), caption(request.content()), getUsername(),
+            request.file(), "video", request.targetTerminalId());
         return success();
     }
 
@@ -83,7 +86,8 @@ public class PublicationController extends BaseController
     @Log(title = "编辑图片通知", businessType = BusinessType.UPDATE, isSaveRequestData = false)
     public AjaxResult editImage(@PathVariable long id, @Valid @RequestBody EditMedia request)
     {
-        publications.editMedia(id, request.expectedVersion(), request.title(), caption(request.content()), "image");
+        publications.editMedia(id, request.expectedVersion(), request.title(), caption(request.content()),
+            "image", request.targetTerminalId());
         return success();
     }
 
@@ -92,7 +96,8 @@ public class PublicationController extends BaseController
     @Log(title = "编辑视频通知", businessType = BusinessType.UPDATE, isSaveRequestData = false)
     public AjaxResult editVideo(@PathVariable long id, @Valid @RequestBody EditMedia request)
     {
-        publications.editMedia(id, request.expectedVersion(), request.title(), caption(request.content()), "video");
+        publications.editMedia(id, request.expectedVersion(), request.title(), caption(request.content()),
+            "video", request.targetTerminalId());
         return success();
     }
 
@@ -116,14 +121,16 @@ public class PublicationController extends BaseController
 
     public record NewDraft(
         @NotBlank(message = "请输入通知标题") @Size(max = 120, message = "标题最多 120 字") String title,
-        @NotBlank(message = "请输入通知正文") @Size(max = 10000, message = "正文最多 10000 字") String content)
+        @NotBlank(message = "请输入通知正文") @Size(max = 10000, message = "正文最多 10000 字") String content,
+        @Size(max = 64, message = "目标终端编号无效") String targetTerminalId)
     {
     }
 
     public record EditText(
         @NotBlank(message = "请输入通知标题") @Size(max = 120, message = "标题最多 120 字") String title,
         @NotBlank(message = "请输入通知正文") @Size(max = 10000, message = "正文最多 10000 字") String content,
-        @NotNull(message = "缺少通知版本") @Positive(message = "通知版本无效") Integer expectedVersion)
+        @NotNull(message = "缺少通知版本") @Positive(message = "通知版本无效") Integer expectedVersion,
+        @Size(max = 64, message = "目标终端编号无效") String targetTerminalId)
     {
     }
 
@@ -135,14 +142,16 @@ public class PublicationController extends BaseController
     public record MediaDraft(
         @NotBlank(message = "请输入通知标题") @Size(max = 120, message = "标题最多 120 字") String title,
         @Size(max = 10000, message = "说明最多 10000 字") String content,
-        @NotNull(message = "请选择文件") MultipartFile file)
+        @NotNull(message = "请选择文件") MultipartFile file,
+        @Size(max = 64, message = "目标终端编号无效") String targetTerminalId)
     {
     }
 
     public record EditMedia(
         @NotBlank(message = "请输入通知标题") @Size(max = 120, message = "标题最多 120 字") String title,
         @Size(max = 10000, message = "说明最多 10000 字") String content,
-        @NotNull(message = "缺少通知版本") @Positive(message = "通知版本无效") Integer expectedVersion)
+        @NotNull(message = "缺少通知版本") @Positive(message = "通知版本无效") Integer expectedVersion,
+        @Size(max = 64, message = "目标终端编号无效") String targetTerminalId)
     {
     }
 

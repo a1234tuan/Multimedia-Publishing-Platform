@@ -17,11 +17,13 @@ public class PublicationService
 {
     private final PublicationMapper mapper;
     private final PublicationMediaStorage media;
+    private final TerminalService terminals;
 
-    public PublicationService(PublicationMapper mapper, PublicationMediaStorage media)
+    public PublicationService(PublicationMapper mapper, PublicationMediaStorage media, TerminalService terminals)
     {
         this.mapper = mapper;
         this.media = media;
+        this.terminals = terminals;
     }
 
     public List<Publication> listManaged()
@@ -29,24 +31,28 @@ public class PublicationService
         return mapper.selectManaged();
     }
 
-    public List<Publication> listPublished()
+    public List<Publication> listPublished(String terminalId)
     {
-        return mapper.selectPublished();
+        return mapper.selectPublished(TerminalService.normalizeOptionalTerminalId(terminalId));
     }
 
-    public void saveDraft(String title, String content, String author)
+    public void saveDraft(String title, String content, String author, String targetTerminalId)
     {
-        mapper.insertDraft(title.strip(), content.strip(), author);
+        String target = resolveTargetTerminal(targetTerminalId);
+        mapper.insertDraft(title.strip(), content.strip(), author, target);
     }
 
-    public void editText(long id, int expectedVersion, String title, String content)
+    public void editText(long id, int expectedVersion, String title, String content, String targetTerminalId)
     {
-        requireUpdate(mapper.updateContent(id, expectedVersion, "text", title.strip(), content.strip()));
+        String target = resolveTargetTerminal(targetTerminalId);
+        requireUpdate(mapper.updateContent(id, expectedVersion, "text", title.strip(), content.strip(), target));
     }
 
     @Transactional
-    public void saveMediaDraft(String title, String caption, String author, MultipartFile file, String type)
+    public void saveMediaDraft(String title, String caption, String author, MultipartFile file,
+                               String type, String targetTerminalId)
     {
+        String target = resolveTargetTerminal(targetTerminalId);
         MediaAsset asset = switch (type)
         {
             case "image" -> media.storeImage(file);
@@ -65,17 +71,20 @@ public class PublicationService
             }
         });
         mapper.insertAsset(asset);
-        mapper.insertMediaDraft(title.strip(), caption.strip(), author, type, asset.id());
+        mapper.insertMediaDraft(title.strip(), caption.strip(), author, type, asset.id(), target);
     }
 
-    public void editMedia(long id, int expectedVersion, String title, String caption, String type)
+    public void editMedia(long id, int expectedVersion, String title, String caption,
+                          String type, String targetTerminalId)
     {
-        requireUpdate(mapper.updateContent(id, expectedVersion, type, title.strip(), caption.strip()));
+        String target = resolveTargetTerminal(targetTerminalId);
+        requireUpdate(mapper.updateContent(id, expectedVersion, type, title.strip(), caption.strip(), target));
     }
 
-    public MediaAsset getPublishedAsset(UUID resourceId)
+    public MediaAsset getPublishedAsset(UUID resourceId, String terminalId)
     {
-        return mapper.selectPublishedAsset(resourceId.toString());
+        return mapper.selectPublishedAsset(resourceId.toString(),
+            TerminalService.normalizeOptionalTerminalId(terminalId));
     }
 
     public void publish(long id, int expectedVersion)
@@ -91,6 +100,16 @@ public class PublicationService
     public void withdraw(long id, int expectedVersion)
     {
         requireUpdate(mapper.transition(id, expectedVersion, "published", "draft"));
+    }
+
+    private String resolveTargetTerminal(String targetTerminalId)
+    {
+        String normalized = TerminalService.normalizeOptionalTerminalId(targetTerminalId);
+        if (normalized != null && !terminals.exists(normalized))
+        {
+            throw new ServiceException("目标终端不存在，请刷新终端列表后重试", 400);
+        }
+        return normalized;
     }
 
     private void requireUpdate(int updatedRows)

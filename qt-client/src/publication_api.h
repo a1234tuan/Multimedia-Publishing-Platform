@@ -11,6 +11,7 @@
 #include <QString>
 #include <QTemporaryFile>
 #include <QUrl>
+#include <QUrlQuery>
 #include <QUuid>
 
 #include <functional>
@@ -26,6 +27,7 @@ struct PublicationItem
     qint64 version;
     QUuid resourceId;
     QString publishedAt;
+    bool targeted = false;
 };
 
 class PublicationApi final : public QObject
@@ -36,13 +38,18 @@ public:
     explicit PublicationApi(const QUrl &server, QObject *parent = nullptr);
 
     static bool isValidServerUrl(const QUrl &url, QString *errorMessage = nullptr);
+    static QString deriveTerminalId(const QString &terminalName);
     QUrl server() const;
     void setServer(const QUrl &server);
+    void setTerminal(const QString &terminalId, const QString &terminalName);
+    QString terminalId() const;
+    QString terminalName() const;
 
     void requestCaptcha();
     void signIn(const QString &username, const QString &password, const QString &answer);
     void signOut();
     void setSessionToken(const QByteArray &token);
+    bool sendHeartbeat(const QString &currentTitle);
     void fetchPublications();
     void fetchImage(const QUuid &resourceId);
     void cancelImage();
@@ -72,17 +79,23 @@ private:
     };
 
     void send(const QString &path, const std::optional<QJsonObject> &body,
-              std::function<void(const Response &)> onFinished);
+              std::function<void(const Response &)> onFinished,
+              const QUrlQuery &query = {});
     void readPublications(const Response &response);
     void removeUnpublishedMedia(const QSet<QUuid> &publishedAssets);
-    QNetworkRequest makeRequest(const QString &path, const QByteArray &accept) const;
+    QNetworkRequest makeRequest(const QString &path, const QByteArray &accept,
+                                const QUrlQuery &query = {}) const;
+    QUrlQuery terminalQuery() const;
 
     QUrl m_server;
     QNetworkAccessManager m_network;
+    QString m_terminalId;
+    QString m_terminalName;
     QString m_captchaUuid;
     QByteArray m_token;
     QNetworkReply *m_imageReply = nullptr;
     QNetworkReply *m_videoReply = nullptr;
+    QNetworkReply *m_heartbeatReply = nullptr;
     QCache<QUuid, QImage> m_images{128 * 1024 * 1024};
     QCache<QUuid, std::shared_ptr<QTemporaryFile>> m_videos{256 * 1024 * 1024};
 };

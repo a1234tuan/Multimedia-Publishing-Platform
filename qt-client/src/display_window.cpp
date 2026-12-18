@@ -18,6 +18,7 @@
 #include <QSplitter>
 #include <QStackedWidget>
 #include <QStyle>
+#include <QSysInfo>
 #include <QTime>
 #include <QVBoxLayout>
 
@@ -25,10 +26,26 @@
 
 namespace {
 constexpr int syncIntervalMs = 3000;
+constexpr int heartbeatIntervalMs = 5000;
 constexpr int loginPage = 0;
 constexpr int displayPage = 1;
 const auto defaultServerUrl = QStringLiteral("http://127.0.0.1:8080");
 const auto serverSettingKey = QStringLiteral("connection/serverUrl");
+const auto terminalNameSettingKey = QStringLiteral("terminal/name");
+
+QString loadInitialTerminalName(const QString &overrideName)
+{
+    if (!overrideName.isEmpty()) {
+        return overrideName.left(80);
+    }
+    QSettings settings;
+    const QString saved = settings.value(terminalNameSettingKey).toString().trimmed();
+    if (!saved.isEmpty()) {
+        return saved.left(80);
+    }
+    const QString host = QSysInfo::machineHostName().trimmed();
+    return host.isEmpty() ? QStringLiteral("展厅终端-1") : host + QStringLiteral("-终端1");
+}
 
 QUrl loadInitialServer(const QString &overrideText)
 {
@@ -91,10 +108,19 @@ void setDynamicProperty(QWidget *widget, const char *name, const QString &value)
 }
 }
 
-DisplayWindow::DisplayWindow(const QByteArray &sessionToken, const QString &serverOverride, QWidget *parent)
-    : QWidget(parent), m_api(loadInitialServer(serverOverride))
+DisplayWindow::DisplayWindow(const QByteArray &sessionToken,
+                             const QString &serverOverride,
+                             const QString &terminalNameOverride,
+                             const QString &terminalIdOverride,
+                             QWidget *parent)
+    : QWidget(parent)
+    , m_api(loadInitialServer(serverOverride))
+    , m_explicitTerminalId(terminalIdOverride.trimmed())
 {
-    setWindowTitle(QStringLiteral("多媒体信息发布平台 · Qt 展示端"));
+    const QString initialTerminalName = loadInitialTerminalName(terminalNameOverride);
+    m_api.setTerminal(m_explicitTerminalId, initialTerminalName);
+
+    setWindowTitle(QStringLiteral("多媒体信息发布平台 · %1").arg(m_api.terminalName()));
     resize(1040, 660);
     setMinimumSize(780, 500);
     applyStyleSheet();
@@ -109,9 +135,14 @@ DisplayWindow::DisplayWindow(const QByteArray &sessionToken, const QString &serv
     m_timer.setSingleShot(true);
     m_timer.setInterval(syncIntervalMs);
     connect(&m_timer, &QTimer::timeout, this, [this] { refresh(false); });
+
+    m_heartbeatTimer.setInterval(heartbeatIntervalMs);
+    connect(&m_heartbeatTimer, &QTimer::timeout, this, &DisplayWindow::sendHeartbeatNow);
+
     connect(&m_api, &PublicationApi::signedIn, this, [this] {
         QSettings settings;
         settings.setValue(serverSettingKey, m_api.server().toString());
+        settings.setValue(terminalNameSettingKey, m_api.terminalName());
         startDisplay();
     });
     connect(&m_api, &PublicationApi::publicationsReady, this, &DisplayWindow::showPublications);
@@ -291,6 +322,15 @@ void DisplayWindow::applyStyleSheet()
             font-weight: 700;
             color: #0f172a;
         }
+        #terminalBadge {
+            background-color: #f1f5f9;
+            color: #334155;
+            border: 1px solid #cbd5e1;
+            border-radius: 11px;
+            padding: 3px 10px;
+            font-size: 12px;
+            font-weight: 600;
+        }
         #connectionBadge {
             border-radius: 11px;
             padding: 3px 10px;
@@ -358,6 +398,14 @@ void DisplayWindow::applyStyleSheet()
             font-size: 18px;
             font-weight: 700;
             color: #0f172a;
+        }
+        #scopeBadge {
+            background-color: #fef3c7;
+            color: #92400e;
+            border-radius: 10px;
+            padding: 2px 10px;
+            font-size: 12px;
+            font-weight: 600;
         }
         #typeBadge {
             border-radius: 10px;
@@ -461,6 +509,9 @@ QWidget *DisplayWindow::createLoginPage()
 
     m_serverInput = new QLineEdit(m_api.server().toString(), card);
     m_serverInput->setPlaceholderText(QStringLiteral("例如 http://127.0.0.1:8080"));
+    m_terminalInput = new QLineEdit(m_api.terminalName(), card);
+    m_terminalInput->setMaxLength(80);
+    m_terminalInput->setPlaceholderText(QStringLiteral("例如 1号展厅终端"));
     m_username = new QLineEdit(card);
     m_username->setPlaceholderText(QStringLiteral("输入展示账号"));
     m_password = new QLineEdit(card);
@@ -485,6 +536,7 @@ QWidget *DisplayWindow::createLoginPage()
     captchaRow->addWidget(m_answer, 1);
 
     form->addRow(QStringLiteral("服务端"), m_serverInput);
+    form->addRow(QStringLiteral("终端名"), m_terminalInput);
     form->addRow(QStringLiteral("账号"), m_username);
     form->addRow(QStringLiteral("密码"), m_password);
     form->addRow(QStringLiteral("验证码"), captchaRow);
@@ -526,6 +578,10 @@ QWidget *DisplayWindow::createDisplayPage()
     auto *brand = new QLabel(QStringLiteral("多媒体信息展示终端"), topBar);
     brand->setObjectName(QStringLiteral("brandTitle"));
 
+    m_terminalBadge = new QLabel(topBar);
+    m_terminalBadge->setObjectName(QStringLiteral("terminalBadge"));
+    m_terminalBadge->setTextFormat(Qt::PlainText);
+
     m_connectionBadge = new QLabel(QStringLiteral("● 同步中"), topBar);
     m_connectionBadge->setObjectName(QStringLiteral("connectionBadge"));
     setDynamicProperty(m_connectionBadge, "connState", QStringLiteral("syncing"));
@@ -539,6 +595,7 @@ QWidget *DisplayWindow::createDisplayPage()
     m_logoutButton = new QPushButton(QStringLiteral("退出登录"), topBar);
 
     toolbar->addWidget(brand);
+    toolbar->addWidget(m_terminalBadge);
     toolbar->addWidget(m_connectionBadge);
     toolbar->addWidget(m_syncStatus, 1);
     toolbar->addWidget(m_refreshButton);
@@ -591,6 +648,10 @@ QWidget *DisplayWindow::createDisplayPage()
     m_title->setTextFormat(Qt::PlainText);
     m_title->setWordWrap(true);
 
+    m_scopeBadge = new QLabel(QStringLiteral("定向推送"), detail);
+    m_scopeBadge->setObjectName(QStringLiteral("scopeBadge"));
+    m_scopeBadge->hide();
+
     m_typeBadge = new QLabel(detail);
     m_typeBadge->setObjectName(QStringLiteral("typeBadge"));
     m_typeBadge->hide();
@@ -600,6 +661,7 @@ QWidget *DisplayWindow::createDisplayPage()
     m_metaLabel->setTextFormat(Qt::PlainText);
 
     detailHeader->addWidget(m_title, 1);
+    detailHeader->addWidget(m_scopeBadge);
     detailHeader->addWidget(m_typeBadge);
     detailHeader->addWidget(m_metaLabel);
     detailLayout->addLayout(detailHeader);
@@ -666,6 +728,17 @@ bool DisplayWindow::applyServerInput()
     return true;
 }
 
+bool DisplayWindow::applyTerminalInput()
+{
+    const QString name = m_terminalInput->text().trimmed();
+    if (name.isEmpty()) {
+        m_loginStatus->setText(QStringLiteral("请填写终端名称（例如 1号展厅终端）"));
+        return false;
+    }
+    m_api.setTerminal(m_explicitTerminalId, name);
+    return true;
+}
+
 void DisplayWindow::loadCaptcha()
 {
     if (!applyServerInput()) {
@@ -683,7 +756,7 @@ void DisplayWindow::loadCaptcha()
 
 void DisplayWindow::submitLogin()
 {
-    if (!applyServerInput()) {
+    if (!applyServerInput() || !applyTerminalInput()) {
         return;
     }
     const QString username = m_username->text().trimmed();
@@ -711,6 +784,8 @@ void DisplayWindow::showLogin(const QString &message)
         setFullscreenMode(false);
     }
     m_timer.stop();
+    m_heartbeatTimer.stop();
+    m_reportedTitle.clear();
     m_fetching = false;
     m_hasSnapshot = false;
     m_disconnected = false;
@@ -721,6 +796,7 @@ void DisplayWindow::showLogin(const QString &message)
     showSelected(-1);
     m_password->clear();
     m_serverInput->setText(m_api.server().toString());
+    m_terminalInput->setText(m_api.terminalName());
     m_loginStatus->setText(message);
     m_pages->setCurrentIndex(loginPage);
     m_username->setFocus();
@@ -732,10 +808,35 @@ void DisplayWindow::startDisplay()
     m_password->clear();
     m_disconnected = false;
     m_consecutiveFailures = 0;
+    m_reportedTitle.clear();
+    setWindowTitle(QStringLiteral("多媒体信息发布平台 · %1").arg(m_api.terminalName()));
+    m_terminalBadge->setText(QStringLiteral("终端：%1").arg(m_api.terminalName()));
     m_pages->setCurrentIndex(displayPage);
     setConnectionState(ConnectionState::Syncing);
     m_syncStatus->setText(QStringLiteral("正在同步 %1 的已发布通知…").arg(m_api.server().authority()));
+    sendHeartbeatNow();
+    m_heartbeatTimer.start();
     refresh(true);
+}
+
+QString DisplayWindow::currentDisplayedTitle() const
+{
+    const int row = m_list->currentRow();
+    if (row >= 0 && row < m_publications.size()) {
+        return m_publications.at(row).title;
+    }
+    return {};
+}
+
+void DisplayWindow::sendHeartbeatNow()
+{
+    if (m_pages->currentIndex() != displayPage) {
+        return;
+    }
+    const QString title = currentDisplayedTitle();
+    if (m_api.sendHeartbeat(title)) {
+        m_reportedTitle = title;
+    }
 }
 
 void DisplayWindow::refresh(bool manual)
@@ -769,7 +870,7 @@ void DisplayWindow::showPublications(const QList<PublicationItem> &publications)
 
     const bool unchanged = std::equal(m_publications.cbegin(), m_publications.cend(),
         publications.cbegin(), publications.cend(), [](const PublicationItem &lhs, const PublicationItem &rhs) {
-            return lhs.id == rhs.id && lhs.version == rhs.version;
+            return lhs.id == rhs.id && lhs.version == rhs.version && lhs.targeted == rhs.targeted;
         });
     if (!unchanged || !m_hasSnapshot) {
         const auto current = m_list->currentRow();
@@ -785,8 +886,9 @@ void DisplayWindow::showPublications(const QList<PublicationItem> &publications)
             const QString subLine = timeStr.isEmpty()
                 ? QStringLiteral("版本 v%1").arg(publication.version)
                 : QStringLiteral("v%1 · %2").arg(publication.version).arg(timeStr);
-            const QString label = QStringLiteral("%1 %2\n%3")
-                .arg(typeShortTag(publication.type), publication.title, subLine);
+            const QString scopePrefix = publication.targeted ? QStringLiteral("[定向] ") : QString();
+            const QString label = QStringLiteral("%1%2 %3\n%4")
+                .arg(scopePrefix, typeShortTag(publication.type), publication.title, subLine);
             m_list->addItem(label);
             if (publication.id == selectedId) {
                 nextRow = index;
@@ -822,12 +924,16 @@ void DisplayWindow::showSelected(int row)
         clearImage();
         clearVideo();
         m_title->setText(QStringLiteral("暂无已发布通知"));
+        m_scopeBadge->hide();
         m_typeBadge->hide();
         m_metaLabel->clear();
         m_mediaStage->hide();
         m_content->clear();
         m_content->hide();
         m_emptyState->show();
+        if (m_pages->currentIndex() == displayPage && !m_reportedTitle.isEmpty()) {
+            sendHeartbeatNow();
+        }
         return;
     }
     m_emptyState->hide();
@@ -845,6 +951,7 @@ void DisplayWindow::showSelected(int row)
         m_videoId = videoId;
     }
     m_title->setText(publication.title);
+    m_scopeBadge->setVisible(publication.targeted);
     m_typeBadge->setText(typeFullName(publication.type));
     setDynamicProperty(m_typeBadge, "mediaType", publication.type);
     m_typeBadge->show();
@@ -863,6 +970,9 @@ void DisplayWindow::showSelected(int row)
     m_content->setMaximumHeight(showMedia ? 110 : QWIDGETSIZE_MAX);
     loadSelectedImage();
     loadSelectedVideo();
+    if (m_pages->currentIndex() == displayPage && publication.title != m_reportedTitle) {
+        sendHeartbeatNow();
+    }
 }
 
 void DisplayWindow::loadSelectedVideo()

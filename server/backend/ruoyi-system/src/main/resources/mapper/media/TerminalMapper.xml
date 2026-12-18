@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+    "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.ruoyi.media.mapper.TerminalMapper">
+    <resultMap id="mediaTerminal" type="com.ruoyi.media.domain.MediaTerminal">
+        <constructor>
+            <idArg column="terminal_id" javaType="String"/>
+            <arg column="terminal_name" javaType="String"/>
+            <arg column="client_ip" javaType="String"/>
+            <arg column="current_title" javaType="String"/>
+            <arg column="logged_out" javaType="_boolean"/>
+            <arg column="idle_seconds" javaType="_long"/>
+            <arg column="last_seen_at" javaType="java.time.Instant"/>
+            <arg column="created_at" javaType="java.time.Instant"/>
+        </constructor>
+    </resultMap>
+
+    <insert id="upsertHeartbeat">
+        INSERT INTO media_terminal (terminal_id, terminal_name, client_ip, current_title, logged_out, last_seen_at)
+        VALUES (#{terminalId}, #{terminalName}, #{clientIp}, #{currentTitle}, 0, CURRENT_TIMESTAMP(6))
+        ON DUPLICATE KEY UPDATE
+            terminal_name = VALUES(terminal_name),
+            client_ip = VALUES(client_ip),
+            current_title = VALUES(current_title),
+            logged_out = 0,
+            last_seen_at = CURRENT_TIMESTAMP(6)
+    </insert>
+
+    <update id="markOffline">
+        UPDATE media_terminal
+        SET logged_out = 1,
+            current_title = ''
+        WHERE terminal_id = #{terminalId}
+    </update>
+
+    <select id="selectAll" resultMap="mediaTerminal">
+        SELECT
+            terminal_id,
+            terminal_name,
+            client_ip,
+            current_title,
+            logged_out,
+            GREATEST(0, TIMESTAMPDIFF(SECOND, last_seen_at, CURRENT_TIMESTAMP(6))) AS idle_seconds,
+            last_seen_at,
+            created_at
+        FROM media_terminal
+        ORDER BY (logged_out = 0 AND TIMESTAMPDIFF(SECOND, last_seen_at, CURRENT_TIMESTAMP(6)) &lt;= 15) DESC,
+                 last_seen_at DESC,
+                 terminal_id ASC
+    </select>
+
+    <select id="exists" resultType="int">
+        SELECT COUNT(1)
+        FROM media_terminal
+        WHERE terminal_id = #{terminalId}
+    </select>
+</mapper>

@@ -12,6 +12,8 @@ public record Publication(
     String status,
     int version,
     String resourceId,
+    String targetTerminalId,
+    String targetTerminalName,
     Instant publishedAt,
     Instant updatedAt)
 {

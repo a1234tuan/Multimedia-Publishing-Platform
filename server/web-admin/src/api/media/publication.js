@@ -10,6 +10,10 @@ export function saveDraft(data) {
   return request({ url: path, method: 'post', data })
 }
 
+export function saveLiveDraft(data) {
+  return request({ url: path + '/live', method: 'post', data })
+}
+
 export function editText(id, data) {
   return request({ url: `${path}/${id}`, method: 'put', data })
 }

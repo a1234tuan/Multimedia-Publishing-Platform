@@ -82,6 +82,7 @@
             <el-radio value="text">文字</el-radio>
             <el-radio v-hasPermi="['media:publication:upload']" value="image">图片</el-radio>
             <el-radio v-hasPermi="['media:publication:upload']" value="video">视频</el-radio>
+            <el-radio value="live">直播</el-radio>
           </el-radio-group>
         </el-form-item>
         <el-form-item label="通知标题" prop="title">
@@ -98,7 +99,11 @@
             />
           </el-select>
         </el-form-item>
-        <el-form-item :label="uploadRule ? typeLabels[form.type] + '说明（可选）' : '通知正文'" prop="content">
+        <el-form-item v-if="form.type === 'live'" label="直播源">
+          <span>手机摄像头 · QtCam</span>
+          <p class="media-hint">在 Larix 开始推流。发布后目标终端自动切入直播，撤销后停止播放。手机停推时终端会等待重连。</p>
+        </el-form-item>
+        <el-form-item :label="form.type === 'text' ? '通知正文' : typeLabels[form.type] + '说明（可选）'" prop="content">
           <el-input v-model="form.content" type="textarea" :rows="5" maxlength="10000" />
         </el-form-item>
         <el-form-item v-if="uploadRule && !form.id" :label="typeLabels[form.type] + '文件'" for="publication-media" required>
@@ -133,7 +138,7 @@
 <script setup name="MediaPublication">
 import { computed, nextTick, onBeforeUnmount, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { editMedia, editText, listPublications, publishNotice, saveDraft, saveMediaDraft, withdrawNotice } from '@/api/media/publication'
+import { editMedia, editText, listPublications, publishNotice, saveDraft, saveLiveDraft, saveMediaDraft, withdrawNotice } from '@/api/media/publication'
 import { listTerminals } from '@/api/media/terminal'
 
 const query = reactive({ pageNum: 1, pageSize: 10 })
@@ -149,7 +154,7 @@ const editorForm = ref()
 const titleInput = ref()
 const mediaFile = ref()
 const previewUrl = ref('')
-const typeLabels = { text: '文字', image: '图片', video: '视频' }
+const typeLabels = { text: '文字', image: '图片', video: '视频', live: '直播' }
 const bytesPerMiB = 1024 * 1024
 const mediaRules = {
   image: { accept: '.png,.jpg,.jpeg', extension: /\.(png|jpe?g)$/i, maxMiB: 8, hint: '选择一张 PNG 或 JPEG' },
@@ -249,8 +254,8 @@ async function save() {
     const normalizedTarget = targetTerminalId || null
     if (id) {
       const data = { title, content, expectedVersion, targetTerminalId: normalizedTarget }
-      if (uploadRule.value) await editMedia(type, id, data)
-      else await editText(id, data)
+      if (type === 'text') await editText(id, data)
+      else await editMedia(type, id, data)
       ElMessage.success('已保存修改')
     } else {
       if (uploadRule.value) {
@@ -260,7 +265,8 @@ async function save() {
         }
         await saveMediaDraft(type, title, content, mediaFile.value, normalizedTarget)
       } else {
-        await saveDraft({ title, content, targetTerminalId: normalizedTarget })
+        const create = type === 'live' ? saveLiveDraft : saveDraft
+        await create({ title, content, targetTerminalId: normalizedTarget })
       }
       query.pageNum = 1
       ElMessage.success('已保存为草稿')

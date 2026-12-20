@@ -31,9 +31,15 @@ public class PublicationService
         return mapper.selectManaged();
     }
 
-    public List<Publication> listPublished(String terminalId)
+    public List<Publication> listPublished(String terminalId, boolean includeLive)
     {
-        return mapper.selectPublished(TerminalService.normalizeOptionalTerminalId(terminalId));
+        return mapper.selectPublished(TerminalService.normalizeOptionalTerminalId(terminalId), includeLive);
+    }
+
+    public void saveLiveDraft(String title, String caption, String author, String targetTerminalId)
+    {
+        mapper.insertMediaDraft(title.strip(), caption.strip(), author, "live", null,
+            resolveTargetTerminal(targetTerminalId));
     }
 
     public void saveDraft(String title, String content, String author, String targetTerminalId)

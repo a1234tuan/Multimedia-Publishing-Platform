@@ -1,6 +1,16 @@
 # 基于 RuoYi 与 Qt/C++ 的多媒体信息发布与同步平台
 
-若依管理后台负责创建、编辑和发布内容，Qt 展示端通过服务端同步文字、图片和 MP4 通知。进度见 [PROGRESS.md](docs/PROGRESS.md)。
+若依管理后台负责创建、编辑和发布内容，Qt 展示端通过服务端同步文字、图片、MP4 和手机直播。进度见 [PROGRESS.md](docs/PROGRESS.md)。
+
+## 手机直播定向发布
+
+1. 手机开热点，电脑连接该热点。本机双击 `.local/一键启动演示服务.bat`，记下窗口中的 Larix QtCam URL。独立预览占用同一组端口，使用正式发布前先关闭预览。
+2. 安卓 Larix Broadcaster 选择 QtCam，仅推 H.264 视频。核对连接地址为 `rtmp://<电脑 WLAN IPv4>:1935/live/phone`，点红键开始推流。
+3. 在同一台电脑上打开两个新版 `.local/display/multimedia-display.exe`，登录前给两个窗口填不同终端名。进入若依“信息发布 → 终端监控”，检查有两条在线记录。
+4. 打开 [通知管理](http://127.0.0.1:5173/media/publication)，选“新建通知 → 直播”，填写标题并选择目标终端，保存草稿。点击该行“发布”，目标客户端在下次同步时自动切到直播。手机尚未推流时会等待重连。
+5. 编辑发布范围可切换到另一台或改成广播。点击“撤销发布”让相应终端在下一次成功同步时停播。结束采集还要在手机点停止推流。
+
+本地演示使用一个固定的手机源。新环境需要完成 [终端迁移](server/backend/sql/phase5_terminal_targeting.sql)，把 Windows 版 [MediaMTX](https://github.com/bluenviron/mediamtx/releases/tag/v1.22.1) 的 `mediamtx.exe` 放入 `.local/live/`。在项目根目录运行 `.\server\live-relay.ps1` 启动中继，传入 `-Stop` 停止。热点地址变化后重跑脚本并更新 Larix 的 URL。RTSP 只向同机客户端开放。
 
 ## 亲手演示 MP4 发布
 

@@ -3,12 +3,23 @@
 #include <QFile>
 
 #include "display_window.h"
+#include "video_panel.h"
 
 int main(int argc, char *argv[])
 {
     QApplication app(argc, argv);
     app.setOrganizationName(QStringLiteral("MultimediaPublishing"));
     app.setApplicationName(QStringLiteral("Multimedia Display"));
+
+    if (app.arguments().contains(QStringLiteral("--live-preview"))) {
+        qputenv("QT_MEDIA_BACKEND", "ffmpeg");
+        VideoPanel preview;
+        preview.setWindowTitle(QStringLiteral("手机摄像头 · Qt 实时预览"));
+        preview.resize(960, 580);
+        preview.show();
+        preview.playLive();
+        return app.exec();
+    }
 
 #ifdef Q_OS_WIN
     // Media Foundation avoids the FFmpeg audio resampling failure found on the Windows demo machine.

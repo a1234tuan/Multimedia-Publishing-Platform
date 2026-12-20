@@ -28,6 +28,7 @@ struct PublicationItem
     QUuid resourceId;
     QString publishedAt;
     bool targeted = false;
+    QString liveTicket;
 };
 
 class PublicationApi final : public QObject

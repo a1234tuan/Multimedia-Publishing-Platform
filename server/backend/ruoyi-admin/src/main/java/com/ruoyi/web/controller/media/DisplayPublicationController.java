@@ -22,6 +22,7 @@ import org.springframework.web.bind.annotation.RestController;
 import com.ruoyi.common.core.domain.AjaxResult;
 import com.ruoyi.media.domain.MediaAsset;
 import com.ruoyi.media.domain.Publication;
+import com.ruoyi.media.service.LiveAccessService;
 import com.ruoyi.media.service.PublicationMediaStorage;
 import com.ruoyi.media.service.PublicationService;
 import com.ruoyi.media.service.TerminalService;
@@ -33,22 +34,29 @@ public class DisplayPublicationController
     private final PublicationService publications;
     private final PublicationMediaStorage media;
     private final TerminalService terminals;
+    private final LiveAccessService liveAccess;
 
     public DisplayPublicationController(PublicationService publications,
                                         PublicationMediaStorage media,
-                                        TerminalService terminals)
+                                        TerminalService terminals, LiveAccessService liveAccess)
     {
         this.publications = publications;
         this.media = media;
         this.terminals = terminals;
+        this.liveAccess = liveAccess;
     }
 
     @GetMapping("/publications")
     @PreAuthorize("@ss.hasPermi('media:display:read')")
-    public AjaxResult listPublished(@RequestParam(required = false) String terminalId)
+    public AjaxResult listPublished(@RequestParam(required = false) String terminalId,
+                                    @RequestParam(defaultValue = "false") boolean includeLive)
     {
-        return AjaxResult.success(
-            publications.listPublished(terminalId).stream().map(DisplayItem::from).toList());
+        String terminal = TerminalService.normalizeOptionalTerminalId(terminalId);
+        // Older displays reject a complete snapshot if one item has an unknown type.
+        var items = publications.listPublished(terminal, includeLive && terminal != null).stream()
+            .map(row -> DisplayItem.from(row, "live".equals(row.type()) ? liveAccess.issue(row, terminal) : null))
+            .toList();
+        return AjaxResult.success(items);
     }
 
     @GetMapping("/assets/{resourceId}")
@@ -99,15 +107,15 @@ public class DisplayPublicationController
 
     private record DisplayItem(String id, String title, String type, String content, int version,
                                String resourceId, String resourceUrl,
-                               String targetTerminalId,
+                               String targetTerminalId, String liveTicket,
                                Instant publishedAt, Instant updatedAt)
     {
-        static DisplayItem from(Publication publication)
+        static DisplayItem from(Publication publication, String liveTicket)
         {
             return new DisplayItem(Long.toString(publication.id()), publication.title(), publication.type(),
                 publication.content(), publication.version(), publication.resourceId(),
                 publication.resourceId() == null ? null : "/api/display/assets/" + publication.resourceId(),
-                publication.targetTerminalId(),
+                publication.targetTerminalId(), liveTicket,
                 publication.publishedAt(), publication.updatedAt());
         }
     }

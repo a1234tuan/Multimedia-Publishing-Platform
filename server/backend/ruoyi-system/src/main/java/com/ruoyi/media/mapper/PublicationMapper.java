@@ -9,7 +9,11 @@ public interface PublicationMapper
 {
     List<Publication> selectManaged();
 
-    List<Publication> selectPublished(@Param("terminalId") String terminalId);
+    List<Publication> selectPublished(@Param("terminalId") String terminalId,
+                                      @Param("includeLive") boolean includeLive);
+
+    boolean canPlayLive(@Param("id") long id, @Param("version") int version,
+                        @Param("terminalId") String terminalId);
 
     int insertDraft(@Param("title") String title, @Param("content") String content,
                     @Param("author") String author, @Param("targetTerminalId") String targetTerminalId);

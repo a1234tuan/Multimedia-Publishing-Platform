@@ -81,6 +81,26 @@ public class PublicationController extends BaseController
         return success();
     }
 
+    @PostMapping("/live")
+    @PreAuthorize("@ss.hasPermi('media:publication:add')")
+    @Log(title = "手机直播", businessType = BusinessType.INSERT, isSaveRequestData = false)
+    public AjaxResult addLive(@Valid @RequestBody LiveDraft request)
+    {
+        publications.saveLiveDraft(request.title(), caption(request.content()), getUsername(),
+            request.targetTerminalId());
+        return success();
+    }
+
+    @PutMapping("/{id}/live")
+    @PreAuthorize("@ss.hasPermi('media:publication:edit')")
+    @Log(title = "编辑手机直播", businessType = BusinessType.UPDATE, isSaveRequestData = false)
+    public AjaxResult editLive(@PathVariable long id, @Valid @RequestBody EditMedia request)
+    {
+        publications.editMedia(id, request.expectedVersion(), request.title(), caption(request.content()),
+            "live", request.targetTerminalId());
+        return success();
+    }
+
     @PutMapping("/{id}/image")
     @PreAuthorize("@ss.hasPermi('media:publication:edit')")
     @Log(title = "编辑图片通知", businessType = BusinessType.UPDATE, isSaveRequestData = false)
@@ -143,6 +163,13 @@ public class PublicationController extends BaseController
         @NotBlank(message = "请输入通知标题") @Size(max = 120, message = "标题最多 120 字") String title,
         @Size(max = 10000, message = "说明最多 10000 字") String content,
         @NotNull(message = "请选择文件") MultipartFile file,
+        @Size(max = 64, message = "目标终端编号无效") String targetTerminalId)
+    {
+    }
+
+    public record LiveDraft(
+        @NotBlank(message = "请输入直播标题") @Size(max = 120, message = "标题最多 120 字") String title,
+        @Size(max = 10000, message = "说明最多 10000 字") String content,
         @Size(max = 64, message = "目标终端编号无效") String targetTerminalId)
     {
     }

@@ -55,6 +55,7 @@ private:
     void clearImage();
     void renderImage();
     void loadSelectedVideo();
+    void syncSelectedLive();
     void clearVideo();
     void setConnectionState(ConnectionState state);
     void setFullscreenMode(bool enabled);
@@ -62,6 +63,7 @@ private:
     PublicationApi m_api;
     QTimer m_timer;
     QTimer m_heartbeatTimer;
+    QTimer m_liveLease;
     QString m_explicitTerminalId;
     QString m_reportedTitle;
     QList<PublicationItem> m_publications;

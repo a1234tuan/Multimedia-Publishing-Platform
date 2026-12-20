@@ -5,6 +5,7 @@
 #include <QEvent>
 #include <QFormLayout>
 #include <QFrame>
+#include <QHash>
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
@@ -23,6 +24,7 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <utility>
 
 namespace {
 constexpr int syncIntervalMs = 3000;
@@ -66,6 +68,9 @@ QUrl loadInitialServer(const QString &overrideText)
 
 QString typeShortTag(const QString &type)
 {
+    if (type == QStringLiteral("live")) {
+        return QStringLiteral("[直播]");
+    }
     if (type == QStringLiteral("image")) {
         return QStringLiteral("[图片]");
     }
@@ -77,6 +82,9 @@ QString typeShortTag(const QString &type)
 
 QString typeFullName(const QString &type)
 {
+    if (type == QStringLiteral("live")) {
+        return QStringLiteral("实时直播");
+    }
     if (type == QStringLiteral("image")) {
         return QStringLiteral("图片通知");
     }
@@ -138,6 +146,9 @@ DisplayWindow::DisplayWindow(const QByteArray &sessionToken,
 
     m_heartbeatTimer.setInterval(heartbeatIntervalMs);
     connect(&m_heartbeatTimer, &QTimer::timeout, this, &DisplayWindow::sendHeartbeatNow);
+    m_liveLease.setSingleShot(true);
+    m_liveLease.setInterval(15000);
+    connect(&m_liveLease, &QTimer::timeout, this, &DisplayWindow::syncSelectedLive);
 
     connect(&m_api, &PublicationApi::signedIn, this, [this] {
         QSettings settings;
@@ -425,6 +436,10 @@ void DisplayWindow::applyStyleSheet()
             background-color: #fce7f3;
             color: #be185d;
         }
+        #typeBadge[mediaType="live"] {
+            background-color: #fee2e2;
+            color: #b91c1c;
+        }
         #metaLabel {
             color: #64748b;
             font-size: 12px;
@@ -687,7 +702,7 @@ QWidget *DisplayWindow::createDisplayPage()
     stageLayout->addWidget(m_videoView, 1);
     m_mediaStage->hide();
 
-    m_emptyState = new QLabel(QStringLiteral("当前暂无已发布通知\n后台发布文字、图片或视频后将自动同步展示"), detail);
+    m_emptyState = new QLabel(QStringLiteral("当前暂无已发布通知\n后台发布文字、图片、视频或直播后将自动同步展示"), detail);
     m_emptyState->setObjectName(QStringLiteral("emptyStateLabel"));
     m_emptyState->setAlignment(Qt::AlignCenter);
     m_emptyState->setWordWrap(true);
@@ -785,6 +800,7 @@ void DisplayWindow::showLogin(const QString &message)
     }
     m_timer.stop();
     m_heartbeatTimer.stop();
+    m_liveLease.stop();
     m_reportedTitle.clear();
     m_fetching = false;
     m_hasSnapshot = false;
@@ -867,19 +883,32 @@ void DisplayWindow::showPublications(const QList<PublicationItem> &publications)
         m_videoFailed = false;
     }
     setConnectionState(ConnectionState::Online);
+    m_liveLease.start();
 
     const bool unchanged = std::equal(m_publications.cbegin(), m_publications.cend(),
         publications.cbegin(), publications.cend(), [](const PublicationItem &lhs, const PublicationItem &rhs) {
-            return lhs.id == rhs.id && lhs.version == rhs.version && lhs.targeted == rhs.targeted;
+            return lhs.id == rhs.id && lhs.version == rhs.version && lhs.targeted == rhs.targeted
+                && lhs.publishedAt == rhs.publishedAt;
         });
     if (!unchanged || !m_hasSnapshot) {
         const auto current = m_list->currentRow();
         const QString selectedId = current >= 0 ? m_publications.at(current).id : QString();
+        // The feed is newest first. Only a newly visible or republished live item
+        // takes focus. Editing a caption or refreshing a ticket keeps the selection.
+        QHash<QString, QString> previousLive;
+        for (const auto &old : std::as_const(m_publications)) {
+            if (old.type == QStringLiteral("live")) {
+                previousLive.insert(old.id, old.publishedAt);
+            }
+        }
         m_publications = publications;
 
         const QSignalBlocker blockSelection(m_list);
         m_list->clear();
         int nextRow = m_publications.isEmpty() ? -1 : 0;
+        int firstLive = -1;
+        int newLive = -1;
+        bool selectionKept = false;
         for (int index = 0; index < m_publications.size(); ++index) {
             const auto &publication = m_publications.at(index);
             const QString timeStr = formatPublishedTime(publication.publishedAt);
@@ -892,11 +921,29 @@ void DisplayWindow::showPublications(const QList<PublicationItem> &publications)
             m_list->addItem(label);
             if (publication.id == selectedId) {
                 nextRow = index;
+                selectionKept = true;
             }
+            if (publication.type == QStringLiteral("live")) {
+                if (firstLive < 0) {
+                    firstLive = index;
+                }
+                if (newLive < 0 && (!previousLive.contains(publication.id)
+                    || previousLive.value(publication.id) != publication.publishedAt)) {
+                    newLive = index;
+                }
+            }
+        }
+        if (newLive >= 0) {
+            nextRow = newLive;
+        } else if (!selectionKept && firstLive >= 0) {
+            nextRow = firstLive;
         }
         m_listCountBadge->setText(QString::number(m_publications.size()));
         m_list->setCurrentRow(nextRow);
         showSelected(nextRow);
+    } else {
+        m_publications = publications;
+        syncSelectedLive();
     }
     m_hasSnapshot = true;
     loadSelectedImage();
@@ -940,13 +987,14 @@ void DisplayWindow::showSelected(int row)
     const auto &publication = m_publications.at(row);
     const bool showImage = publication.type == QStringLiteral("image");
     const bool showVideo = publication.type == QStringLiteral("video");
+    const bool showLive = publication.type == QStringLiteral("live");
     const QUuid imageId = showImage ? publication.resourceId : QUuid();
     const QUuid videoId = showVideo ? publication.resourceId : QUuid();
     if (imageId != m_imageId) {
         clearImage();
         m_imageId = imageId;
     }
-    if (videoId != m_videoId) {
+    if (videoId != m_videoId || (m_videoView->isLive() && !showLive)) {
         clearVideo();
         m_videoId = videoId;
     }
@@ -962,17 +1010,32 @@ void DisplayWindow::showSelected(int row)
         : QStringLiteral("v%1 · 发布于 %2").arg(publication.version).arg(timeStr));
 
     m_content->setPlainText(publication.content);
-    const bool showMedia = showImage || showVideo;
+    const bool showMedia = showImage || showVideo || showLive;
     m_mediaStage->setVisible(showMedia);
     m_imageView->setVisible(showImage);
-    m_videoView->setVisible(showVideo);
+    m_videoView->setVisible(showVideo || showLive);
     m_content->setVisible(!showMedia || !publication.content.isEmpty());
     m_content->setMaximumHeight(showMedia ? 110 : QWIDGETSIZE_MAX);
     loadSelectedImage();
     loadSelectedVideo();
+    syncSelectedLive();
     if (m_pages->currentIndex() == displayPage && publication.title != m_reportedTitle) {
         sendHeartbeatNow();
     }
+}
+
+void DisplayWindow::syncSelectedLive()
+{
+    const int row = m_list->currentRow();
+    if (row < 0 || row >= m_publications.size() || m_publications.at(row).type != QStringLiteral("live")) {
+        return;
+    }
+    if (!m_liveLease.isActive()) {
+        m_videoView->stopAndClear();
+        m_videoView->showDownloadStatus(QStringLiteral("直播授权已过期，等待重新同步"));
+        return;
+    }
+    m_videoView->playLive(m_publications.at(row).liveTicket);
 }
 
 void DisplayWindow::loadSelectedVideo()
@@ -987,7 +1050,7 @@ void DisplayWindow::loadSelectedVideo()
 
 void DisplayWindow::clearVideo()
 {
-    if (!m_videoId.isNull()) {
+    if (!m_videoId.isNull() || m_videoView->isLive()) {
         m_api.cancelVideo();
         m_videoId = QUuid();
         m_videoRequested = false;

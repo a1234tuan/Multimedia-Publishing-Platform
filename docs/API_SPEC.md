@@ -27,10 +27,12 @@
 | PUT | `/media/publication/{id}/image` | 修改图片通知的标题和说明 | `media:publication:edit` |
 | POST | `/media/publication/videos` | 上传单个 MP4 并保存为视频草稿 | `media:publication:add` 与 `media:publication:upload` |
 | PUT | `/media/publication/{id}/video` | 修改视频通知的标题和说明 | `media:publication:edit` |
+| POST | `/media/publication/live` | 保存手机直播草稿 | `media:publication:add` |
+| PUT | `/media/publication/{id}/live` | 修改直播标题、说明及目标终端 | `media:publication:edit` |
 | POST | `/media/publication/{id}/publish` | 校验并发布草稿 | `media:publication:publish` |
 | POST | `/media/publication/{id}/withdraw` | 退回草稿 | `media:publication:withdraw` |
 | GET | `/media/terminal/list` | 管理端查看所有已接入终端及在线/离线统计 | `media:terminal:list` 或 `media:publication:list` |
-| GET | `/api/display/publications` | 已发布文字、图片和视频通知的完整快照（支持 `?terminalId=` 过滤定向内容） | `media:display:read` |
+| GET | `/api/display/publications` | 按 `terminalId` 获取快照，支持直播的客户端追加 `includeLive=true` | `media:display:read` |
 | GET | `/api/display/assets/{resourceId}` | 下载仍处于发布状态的媒体（支持 `?terminalId=` 校验定向归属） | `media:display:read` |
 | POST | `/api/display/heartbeat` | 展示终端每 5 秒上报心跳与当前展示标题 | `media:display:read` |
 | POST | `/api/display/offline` | 展示终端退出登录时上报主动离线 | `media:display:read` |
@@ -64,6 +66,13 @@
 - `media_asset` 保存资源 UUID、实际类型和长度。图片限制 PNG 和 JPEG、8 MiB、单边 8192 像素及总像素 1600 万。服务端验证内容后把文件放在独立的私有目录。编辑图片说明沿用同一资源编号。
 
 视频限制为带视频轨道的 `.mp4`，上限 100 MiB。后端在存储前调用 `ffprobe` 检查容器与视频轨道。视频 GET 返回 `video/mp4`。Qt 异步写入一个临时文件，对完整下载检查字节数，再用 Qt Multimedia 播放。
+
+## 单路手机直播
+
+- 新建使用 JSON，必填 `title`，可选 `content`、`targetTerminalId`。编辑需要 `expectedVersion`。发布和撤销沿用通用状态接口。记录类型为 `live`，`resource_id` 为空。所有直播通知引用同一个 QtCam 源。
+- 同时传入 `includeLive=true` 和有效终端编号时，授权范围内的直播行携带 `liveTicket`。旧客户端仍只接收原三种通知。播放凭据仅在内存使用，每轮成功同步更新，20 秒后过期。
+- MediaMTX 通过本机回调 `POST /api/display/live/authorize` 获取 HTTP 204 或 403。中继配置限定推流端为手机热点网关和电脑 WLAN 地址，读取端限定回环 RTSP。每次建立播放连接时校验票据、类型、版本、发布状态和终端范围。已建立的会话由 Qt 在撤销、改投、退出或连续 15 秒未收到有效列表时主动关闭。
+- 终端身份沿用客户端提供的 `terminalId`，同名终端默认共用编号。演示范围为受信任的本机客户端。
 
 ## 终端心跳监控与定向发布（Phase 5 拓展）
 

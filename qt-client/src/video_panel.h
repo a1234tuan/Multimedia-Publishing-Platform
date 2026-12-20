@@ -3,6 +3,7 @@
 #include <QAudioOutput>
 #include <QMediaPlayer>
 #include <QTemporaryFile>
+#include <QTimer>
 #include <QVideoSink>
 #include <QWidget>
 
@@ -22,11 +23,14 @@ public:
 
     void showDownloadStatus(const QString &message);
     void playFile(const std::shared_ptr<QTemporaryFile> &file);
+    void playLive(const QString &ticket = {});
+    bool isLive() const { return m_live; }
     void stopAndClear();
 
 private:
     void updatePlaybackStatus();
     void updateMuteButton();
+    void reconnectLive();
 
     // Keep the file alive until the player releases its source.
     std::shared_ptr<QTemporaryFile> m_file;
@@ -39,4 +43,8 @@ private:
     QPushButton *m_muteButton;
     QSlider *m_volumeSlider;
     bool m_hasFrame = false;
+    QTimer m_liveTimer;
+    QUrl m_liveSource;
+    bool m_live = false;
+    int m_liveFrames = 0;
 };

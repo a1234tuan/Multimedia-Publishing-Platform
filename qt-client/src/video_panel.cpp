@@ -100,6 +100,20 @@ VideoPanel::VideoPanel(QWidget *parent)
     m_player.setVideoSink(&m_sink);
     updateMuteButton();
 
+    m_liveTimer.setSingleShot(true);
+    connect(&m_liveTimer, &QTimer::timeout, this, [this] {
+        if (!m_live) {
+            return;
+        }
+        if (m_player.source().isEmpty()) {
+            m_liveTimer.start(10000);
+            m_player.setSource(m_liveSource);
+            m_player.play();
+        } else {
+            reconnectLive();
+        }
+    });
+
     connect(m_playButton, &QPushButton::clicked, this, [this] {
         if (m_player.isPlaying()) {
             m_player.pause();
@@ -126,7 +140,7 @@ VideoPanel::VideoPanel(QWidget *parent)
     connect(&m_player, &QMediaPlayer::positionChanged, this, &VideoPanel::updatePlaybackStatus);
     connect(&m_player, &QMediaPlayer::durationChanged, this, &VideoPanel::updatePlaybackStatus);
     connect(&m_sink, &QVideoSink::videoFrameChanged, this, [this](const QVideoFrame &frame) {
-        if (!m_file || !frame.isValid()) {
+        if ((!m_file && !m_live) || !frame.isValid()) {
             return;
         }
         auto image = frame.toImage();
@@ -134,12 +148,23 @@ VideoPanel::VideoPanel(QWidget *parent)
             return;
         }
         m_video->setFrame(std::move(image));
+        if (m_live) {
+            m_liveTimer.start(6000);
+            ++m_liveFrames;
+            if (m_liveFrames == 1 || m_liveFrames % 150 == 0) {
+                qInfo() << "Live video frames:" << m_liveFrames << frame.size();
+            }
+        }
         if (!m_hasFrame) {
             m_hasFrame = true;
             updatePlaybackStatus();
         }
     });
     connect(&m_player, &QMediaPlayer::errorOccurred, this, [this](QMediaPlayer::Error, const QString &message) {
+        if (m_live) {
+            reconnectLive();
+            return;
+        }
         if (m_file) {
             m_playButton->setEnabled(false);
             m_status->setText(QStringLiteral("视频播放失败（%1）").arg(message));
@@ -161,8 +186,49 @@ void VideoPanel::playFile(const std::shared_ptr<QTemporaryFile> &file)
     m_player.play();
 }
 
+void VideoPanel::playLive(const QString &ticket)
+{
+    QUrl source(QStringLiteral("rtsp://127.0.0.1:8554/live/phone"));
+    if (!ticket.isEmpty()) {
+        source.setQuery(QStringLiteral("ticket=") + ticket);
+    }
+    // Each successful poll renews the ticket for a future reconnect.
+    if (m_live) {
+        m_liveSource = source;
+        return;
+    }
+    stopAndClear();
+    m_liveSource = source;
+    m_live = true;
+    m_playButton->hide();
+    m_muteButton->hide();
+    m_volumeSlider->hide();
+    m_status->setText(QStringLiteral("正在连接手机摄像头…"));
+    m_liveTimer.start(0);
+}
+
+void VideoPanel::reconnectLive()
+{
+    m_hasFrame = false;
+    m_liveFrames = 0;
+    m_player.stop();
+    m_player.setSource(QUrl());
+    m_video->setFrame({});
+    m_status->setText(QStringLiteral("等待手机推流 · 自动重连中"));
+    m_liveTimer.start(2000);
+}
+
 void VideoPanel::stopAndClear()
 {
+    if (m_live) {
+        m_live = false;
+        m_liveSource.clear();
+        m_liveTimer.stop();
+        m_liveFrames = 0;
+        m_playButton->show();
+        m_muteButton->show();
+        m_volumeSlider->show();
+    }
     const auto previousFile = std::move(m_file);
     m_hasFrame = false;
     m_player.stop();
@@ -175,6 +241,12 @@ void VideoPanel::stopAndClear()
 
 void VideoPanel::updatePlaybackStatus()
 {
+    if (m_live) {
+        if (m_hasFrame) {
+            m_status->setText(QStringLiteral("直播中 · 手机摄像头"));
+        }
+        return;
+    }
     if (!m_file || m_player.error() != QMediaPlayer::NoError) {
         return;
     }

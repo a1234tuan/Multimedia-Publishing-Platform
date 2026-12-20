@@ -10,6 +10,7 @@
 #include <QLoggingCategory>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QRegularExpression>
 #include <QSet>
 #include <QTimer>
 
@@ -208,9 +209,14 @@ void PublicationApi::setSessionToken(const QByteArray &token)
 
 void PublicationApi::fetchPublications()
 {
+    auto query = terminalQuery();
+    query.addQueryItem(QStringLiteral("includeLive"), QStringLiteral("true"));
     send(QStringLiteral("/api/display/publications"), std::nullopt,
-         [this](const Response &response) { readPublications(response); },
-         terminalQuery());
+         [this, token = m_token, terminal = m_terminalId](const Response &response) {
+             if (token == m_token && terminal == m_terminalId) {
+                 readPublications(response);
+             }
+         }, query);
 }
 
 QUrlQuery PublicationApi::terminalQuery() const
@@ -301,6 +307,7 @@ void PublicationApi::readPublications(const Response &response)
         return;
     }
 
+    static const QRegularExpression ticketPattern(QStringLiteral("^[0-9a-f]{32}$"));
     QList<PublicationItem> publications;
     QSet<QString> ids;
     QSet<QUuid> publishedAssets;
@@ -312,11 +319,14 @@ void PublicationApi::readPublications(const Response &response)
         const auto version = row.value(QStringLiteral("version")).toInteger(-1);
         const auto type = row.value(QStringLiteral("type")).toString();
         const QUuid resourceId(row.value(QStringLiteral("resourceId")).toString());
+        const QString ticket = row.value(QStringLiteral("liveTicket")).toString();
+        const bool validLive = type == QStringLiteral("live") && resourceId.isNull()
+            && ticketPattern.match(ticket).hasMatch();
         const bool validText = type == QStringLiteral("text") && !content.toString().isEmpty() && resourceId.isNull();
         const bool validMedia = (type == QStringLiteral("image") || type == QStringLiteral("video"))
             && !resourceId.isNull();
         if (id.isEmpty() || ids.contains(id) || title.isEmpty() || !content.isString()
-            || version < 1 || (!validText && !validMedia)) {
+            || version < 1 || (!validText && !validMedia && !validLive)) {
             emit syncFailed(QStringLiteral("发布列表包含无效通知"));
             return;
         }
@@ -326,7 +336,7 @@ void PublicationApi::readPublications(const Response &response)
         }
         const auto publishedAt = row.value(QStringLiteral("publishedAt")).toString();
         const bool targeted = !row.value(QStringLiteral("targetTerminalId")).toString().isEmpty();
-        publications.append({ id, title, content.toString(), type, version, resourceId, publishedAt, targeted });
+        publications.append({ id, title, content.toString(), type, version, resourceId, publishedAt, targeted, ticket });
     }
     removeUnpublishedMedia(publishedAssets);
     emit publicationsReady(publications);

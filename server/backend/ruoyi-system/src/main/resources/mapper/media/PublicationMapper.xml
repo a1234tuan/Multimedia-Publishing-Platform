@@ -39,14 +39,30 @@
         ORDER BY p.id DESC
     </select>
 
+    <sql id="visibleToTerminal">
+        (p.target_terminal_id IS NULL
+            OR (#{terminalId} IS NOT NULL AND #{terminalId} != '' AND p.target_terminal_id = #{terminalId}))
+    </sql>
+
     <select id="selectPublished" resultMap="publication">
         SELECT <include refid="columns"/>
         FROM media_publication p
         LEFT JOIN media_terminal t ON p.target_terminal_id = t.terminal_id
         WHERE p.status = 'published'
-          AND (p.target_terminal_id IS NULL
-               OR (#{terminalId} IS NOT NULL AND #{terminalId} != '' AND p.target_terminal_id = #{terminalId}))
+          AND <include refid="visibleToTerminal"/>
+        <if test="!includeLive">
+          AND p.type != 'live'
+        </if>
         ORDER BY p.published_at DESC, p.id DESC
+    </select>
+
+    <select id="canPlayLive" resultType="boolean">
+        SELECT EXISTS (
+            SELECT 1 FROM media_publication p
+            WHERE p.id = #{id} AND p.version = #{version}
+              AND p.status = 'published' AND p.type = 'live'
+              AND <include refid="visibleToTerminal"/>
+        )
     </select>
 
     <insert id="insertDraft">
@@ -76,8 +92,7 @@
             SELECT 1 FROM media_publication p
             WHERE p.resource_id = a.id
               AND p.status = 'published'
-              AND (p.target_terminal_id IS NULL
-                   OR (#{terminalId} IS NOT NULL AND #{terminalId} != '' AND p.target_terminal_id = #{terminalId}))
+              AND <include refid="visibleToTerminal"/>
           )
     </select>
 

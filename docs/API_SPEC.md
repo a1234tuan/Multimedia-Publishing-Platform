@@ -102,3 +102,9 @@
 - 概览 `data` 包含 `connected`、`topic`、`sensor`、`terminals` 和 `history`。设定值为 `sensor.setting`，实际温度取 `sensor.fresh` 为真时的最后一条 `readings[{time,value}]`。事件时间 `triggeredAt` 仅在 `active` 时有效。时间均为 Unix 毫秒。历史 `reason` 为空表示尚未结束，`normal / stop / timeout / restart` 分别表示降温、手动停止、上报超时或服务重启。
 - MQTT 主题 `iot/room01/temperature`，QoS 1，不保留消息。JSON 字段为 `deviceId`（TEMP-001）、`runId`（每次设置更新生成）、`sentAt`（Unix 毫秒）和 `temperature`。丢弃非当前设置、过期、时间倒退、重复或超出有效范围的消息。展示端无需订阅 MQTT。
 - 自动记录类型为 `live`，`auto_source=TEMP-001`。达到 50℃ 首次触发，低于 45℃ 才恢复。仅目标终端使用原来的 `includeLive=true` 约定获取票据。管理端不能通过普通通知操作更改自动记录。
+
+### 展示列表的告警标记
+
+`GET /api/display/publications` 每个对象新增布尔字段 `alarm`。只有 `type=live` 且数据库 `auto_source=TEMP-001` 的项为 true。普通直播及文字、图片、MP4 均为 false。管理端的发布和编辑请求无法指定该字段。告警与普通直播可以同时出现在展示列表中，原有终端过滤、发布时间排序和票据规则不变。
+
+新版 Qt 对旧服务端缺失的标记按 false 处理。若标记类型错误或非直播项声称为告警，则拒绝该次快照。

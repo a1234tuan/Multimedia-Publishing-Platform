@@ -54,6 +54,7 @@ private:
 
 VideoPanel::VideoPanel(QWidget *parent)
     : QWidget(parent)
+    , m_player(this)
 {
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
@@ -100,6 +101,25 @@ VideoPanel::VideoPanel(QWidget *parent)
     m_player.setVideoSink(&m_sink);
     updateMuteButton();
 
+    m_seekVerifyTimer.setSingleShot(true);
+    connect(&m_seekVerifyTimer, &QTimer::timeout, this, [this] {
+        if (m_live || !m_file || m_pendingSeekMs <= 0) {
+            return;
+        }
+        if (m_player.position() >= m_pendingSeekMs - 1500) {
+            m_pendingSeekMs = 0;
+            m_seekRetries = 0;
+            updatePlaybackStatus();
+            return;
+        }
+        if (m_seekRetries > 0) {
+            applyPendingSeek();
+        } else {
+            m_pendingSeekMs = 0;
+            updatePlaybackStatus();
+        }
+    });
+
     m_liveTimer.setSingleShot(true);
     connect(&m_liveTimer, &QTimer::timeout, this, [this] {
         if (!m_live) {
@@ -135,10 +155,34 @@ VideoPanel::VideoPanel(QWidget *parent)
         }
         updateMuteButton();
     });
-    connect(&m_player, &QMediaPlayer::playbackStateChanged, this, &VideoPanel::updatePlaybackStatus);
-    connect(&m_player, &QMediaPlayer::mediaStatusChanged, this, &VideoPanel::updatePlaybackStatus);
-    connect(&m_player, &QMediaPlayer::positionChanged, this, &VideoPanel::updatePlaybackStatus);
-    connect(&m_player, &QMediaPlayer::durationChanged, this, &VideoPanel::updatePlaybackStatus);
+    connect(&m_player, &QMediaPlayer::playbackStateChanged, this, [this] {
+        applyPendingSeek();
+        updatePlaybackStatus();
+    });
+    connect(&m_player, &QMediaPlayer::mediaStatusChanged, this, [this] {
+        applyPendingSeek();
+        updatePlaybackStatus();
+    });
+    connect(&m_player, &QMediaPlayer::seekableChanged, this, [this] {
+        applyPendingSeek();
+    });
+    connect(&m_player, &QMediaPlayer::positionChanged, this, [this](qint64 pos) {
+        if (!m_live && m_file && m_pendingSeekMs > 0 && !m_seekVerifyTimer.isActive()) {
+            applyPendingSeek();
+        } else if (!m_live && m_file && m_pendingSeekMs > 0 && pos >= m_pendingSeekMs - 1500) {
+            // Confirm seek actually settled when WMF advances past the target.
+            if (pos > m_pendingSeekMs + 150) {
+                m_pendingSeekMs = 0;
+                m_seekRetries = 0;
+                m_seekVerifyTimer.stop();
+            }
+        }
+        updatePlaybackStatus();
+    });
+    connect(&m_player, &QMediaPlayer::durationChanged, this, [this] {
+        applyPendingSeek();
+        updatePlaybackStatus();
+    });
     connect(&m_sink, &QVideoSink::videoFrameChanged, this, [this](const QVideoFrame &frame) {
         if ((!m_file && !m_live) || !frame.isValid()) {
             return;
@@ -157,6 +201,9 @@ VideoPanel::VideoPanel(QWidget *parent)
         }
         if (!m_hasFrame) {
             m_hasFrame = true;
+            if (!m_live && m_pendingSeekMs > 0) {
+                applyPendingSeek();
+            }
             updatePlaybackStatus();
         }
     });
@@ -177,13 +224,93 @@ void VideoPanel::showDownloadStatus(const QString &message)
     m_status->setText(message);
 }
 
-void VideoPanel::playFile(const std::shared_ptr<QTemporaryFile> &file)
+void VideoPanel::playFile(const std::shared_ptr<QTemporaryFile> &file, qint64 startPositionMs)
 {
     stopAndClear();
     m_file = file;
-    m_status->setText(QStringLiteral("正在打开视频…"));
+    m_pendingSeekMs = qMax<qint64>(0, startPositionMs);
+    m_startAfterSeek = m_pendingSeekMs > 0;
+    m_seekRetries = m_pendingSeekMs > 0 ? 4 : 0;
+    m_status->setText(m_pendingSeekMs > 0
+        ? QStringLiteral("正在恢复至 %1…").arg(formatDuration(m_pendingSeekMs))
+        : QStringLiteral("正在打开视频…"));
     m_player.setSource(QUrl::fromLocalFile(file->fileName()));
-    m_player.play();
+    if (!m_startAfterSeek) {
+        m_player.play();
+    } else {
+        applyPendingSeek();
+    }
+}
+
+qint64 VideoPanel::resumePosition() const
+{
+    if (m_live || !m_file) {
+        return -1;
+    }
+    if (m_pendingSeekMs > 0) {
+        return m_pendingSeekMs;
+    }
+    if (m_player.mediaStatus() == QMediaPlayer::EndOfMedia) {
+        return 0;
+    }
+    const qint64 pos = m_player.position();
+    const qint64 dur = m_player.duration();
+    if (dur > 0 && pos >= dur - 500) {
+        return 0;
+    }
+    return qMax<qint64>(0, pos);
+}
+
+void VideoPanel::applyPendingSeek()
+{
+    if (m_live || !m_file || m_pendingSeekMs <= 0 || m_seekVerifyTimer.isActive()) {
+        return;
+    }
+    const auto status = m_player.mediaStatus();
+    if (status != QMediaPlayer::LoadedMedia
+        && status != QMediaPlayer::BufferingMedia
+        && status != QMediaPlayer::BufferedMedia) {
+        return;
+    }
+    if (!m_player.isSeekable()) {
+        if (m_startAfterSeek) {
+            m_startAfterSeek = false;
+            m_player.play();
+        }
+        return;
+    }
+    const qint64 dur = m_player.duration();
+    if (dur > 0 && m_pendingSeekMs >= dur - 500) {
+        m_pendingSeekMs = 0;
+        m_seekRetries = 0;
+        if (m_startAfterSeek) {
+            m_startAfterSeek = false;
+            m_player.play();
+        }
+        return;
+    }
+    if (!m_startAfterSeek && m_player.position() >= m_pendingSeekMs - 1500) {
+        m_pendingSeekMs = 0;
+        m_seekRetries = 0;
+        updatePlaybackStatus();
+        return;
+    }
+    if (m_seekRetries <= 0) {
+        m_pendingSeekMs = 0;
+        if (m_startAfterSeek) {
+            m_startAfterSeek = false;
+            m_player.play();
+        }
+        return;
+    }
+    --m_seekRetries;
+    const bool startNow = m_startAfterSeek;
+    m_startAfterSeek = false;
+    m_player.setPosition(m_pendingSeekMs);
+    if (startNow) {
+        m_player.play();
+    }
+    m_seekVerifyTimer.start(350);
 }
 
 void VideoPanel::playLive(const QString &ticket)
@@ -231,6 +358,10 @@ void VideoPanel::stopAndClear()
     }
     const auto previousFile = std::move(m_file);
     m_hasFrame = false;
+    m_pendingSeekMs = 0;
+    m_startAfterSeek = false;
+    m_seekRetries = 0;
+    m_seekVerifyTimer.stop();
     m_player.stop();
     m_player.setSource(QUrl());
     m_video->setFrame({});

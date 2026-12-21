@@ -152,3 +152,22 @@
 **重复测试**　启动本机后端和 MQTT，停止模拟，准备独立的已登记测试终端和另一条登记记录。把管理员与展示账号登录令牌分别放在当前进程环境变量 `RUOYI_ADMIN_TOKEN`、`RUOYI_DISPLAY_TOKEN`，运行 `python server/check-temperature.py <目标终端编号> <其他终端编号>`。脚本会实际发布和撤销该目标的告警，留下告警历史，不依赖视频源。仅在独立、无人同时操作的演示环境执行。退出后清理环境变量。
 
 **验证范围**　大屏预览和浏览器控温使用动态测试图，手机自动联动经同一个模拟器控制接口触发。两次均使用正式 Qt 入口和真实 MQTT 消息，温度由软件生成，两个 Qt 实例运行于同一台电脑。尚未覆盖真实温度计和跨物理机部署。
+
+## 告警优先级与恢复
+
+2026-12-21，正式若依后端、真实 MQTT、MediaMTX 动态测试图、同机两个更新后的 Qt 窗口。检查终端心跳标题、展示列表、RTSP 连接与用户看到的窗口状态。
+
+| 场景 | 结果 |
+| --- | --- |
+| 普通直播从一号改投正在告警的二号 | 二号同时拿到普通直播和告警。改投后仍上报“高温告警 · 1号机房”，原 RTSP 连接保持，一号恢复原视频。用户确认二号显示红色锁定提示，点击普通直播也没有切走。 |
+| 47℃ 保持，40℃ 恢复 | 二号在 47℃ 继续告警，40℃ 后标题自动切回“测试请求修改直播”。撤销普通直播后返回“行人检测测试视频”。 |
+| 非首项 MP4 与告警期间重新发布 | 用户在二号选择“演示数据 2026-12-17 · MP4 播放”。55℃ 触发后重新发布普通直播并撤销，普通直播排在告警前面时二号仍显示告警。40℃ 后二号心跳恢复为所选 MP4，一号保持原视频。 |
+| 自动化 | 服务端 `server/check-temperature.py` 检查标记、权限、重复上报和恢复前后原通知版本。Qt `display-priority` 测试使用本地 HTTP 样例驱动实际展示窗口，覆盖普通改投、重新发布、解除、原内容改序、原内容撤销、空列表与解锁；新增 `videoResumeAcrossAlarm` 用例在 `QT_MEDIA_BACKEND=windows`（`.local/video-demo.mp4`：`30340ms` 告警中断 → 解除后 `30691ms` 稳定续播）及默认 FFmpeg 后端下验证了 MP4 断点续播与撤销清零重播。均通过。 |
+
+可在已配置 Qt 6、Qt Test、MinGW 和 Ninja 的环境中执行以下命令。Qt 测试只需本机模拟 HTTP 响应，画面解码另由上述双终端联调核对。
+
+```powershell
+cmake -S qt-client -B .local/priority-tests -G Ninja "-DCMAKE_PREFIX_PATH=$qtSdk" "-DCMAKE_MAKE_PROGRAM=$qtNinja" "-DCMAKE_CXX_COMPILER=$qtCompiler\g++.exe" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+cmake --build .local/priority-tests --target display-priority-test
+ctest --test-dir .local/priority-tests --output-on-failure
+```

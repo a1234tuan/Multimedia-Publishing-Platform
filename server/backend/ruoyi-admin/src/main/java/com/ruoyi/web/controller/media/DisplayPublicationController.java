@@ -25,6 +25,7 @@ import com.ruoyi.media.domain.Publication;
 import com.ruoyi.media.service.LiveAccessService;
 import com.ruoyi.media.service.PublicationMediaStorage;
 import com.ruoyi.media.service.PublicationService;
+import com.ruoyi.media.service.TemperatureMonitor;
 import com.ruoyi.media.service.TerminalService;
 
 @RestController
@@ -107,7 +108,7 @@ public class DisplayPublicationController
 
     private record DisplayItem(String id, String title, String type, String content, int version,
                                String resourceId, String resourceUrl,
-                               String targetTerminalId, String liveTicket,
+                               String targetTerminalId, String liveTicket, boolean alarm,
                                Instant publishedAt, Instant updatedAt)
     {
         static DisplayItem from(Publication publication, String liveTicket)
@@ -116,6 +117,7 @@ public class DisplayPublicationController
                 publication.content(), publication.version(), publication.resourceId(),
                 publication.resourceId() == null ? null : "/api/display/assets/" + publication.resourceId(),
                 publication.targetTerminalId(), liveTicket,
+                "live".equals(publication.type()) && TemperatureMonitor.DEVICE.equals(publication.autoSource()),
                 publication.publishedAt(), publication.updatedAt());
         }
     }

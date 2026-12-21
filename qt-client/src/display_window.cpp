@@ -186,7 +186,7 @@ DisplayWindow::DisplayWindow(const QByteArray &sessionToken,
         [this](const QUuid &resourceId, const std::shared_ptr<QTemporaryFile> &file) {
             if (resourceId == m_videoId) {
                 m_videoFailed = false;
-                m_videoView->playFile(file);
+                m_videoView->playFile(file, m_videoPositions.value(resourceId, 0));
             }
         });
     connect(&m_api, &PublicationApi::videoFailed, this, [this](const QUuid &resourceId, const QString &message) {
@@ -437,8 +437,18 @@ void DisplayWindow::applyStyleSheet()
             color: #be185d;
         }
         #typeBadge[mediaType="live"] {
+            background-color: #e0e7ff;
+            color: #3730a3;
+        }
+        #typeBadge[mediaType="alarm"] {
+            background-color: #b91c1c;
+            color: #ffffff;
+            font-weight: 700;
+        }
+        #publicationList::item:selected:disabled {
             background-color: #fee2e2;
             color: #b91c1c;
+            border-left: 4px solid #dc2626;
         }
         #metaLabel {
             color: #64748b;
@@ -802,11 +812,14 @@ void DisplayWindow::showLogin(const QString &message)
     m_heartbeatTimer.stop();
     m_liveLease.stop();
     m_reportedTitle.clear();
+    m_lastMediaId.clear();
+    m_videoPositions.clear();
     m_fetching = false;
     m_hasSnapshot = false;
     m_disconnected = false;
     m_consecutiveFailures = 0;
     m_publications.clear();
+    m_list->setEnabled(true);
     m_list->clear();
     m_listCountBadge->setText(QStringLiteral("0"));
     showSelected(-1);
@@ -888,13 +901,14 @@ void DisplayWindow::showPublications(const QList<PublicationItem> &publications)
     const bool unchanged = std::equal(m_publications.cbegin(), m_publications.cend(),
         publications.cbegin(), publications.cend(), [](const PublicationItem &lhs, const PublicationItem &rhs) {
             return lhs.id == rhs.id && lhs.version == rhs.version && lhs.targeted == rhs.targeted
-                && lhs.publishedAt == rhs.publishedAt;
+                && lhs.publishedAt == rhs.publishedAt && lhs.alarm == rhs.alarm;
         });
     if (!unchanged || !m_hasSnapshot) {
         const auto current = m_list->currentRow();
         const QString selectedId = current >= 0 ? m_publications.at(current).id : QString();
-        // The feed is newest first. Only a newly visible or republished live item
-        // takes focus. Editing a caption or refreshing a ticket keeps the selection.
+        const bool wasAlarm = current >= 0 && m_publications.at(current).alarm;
+        // The feed is newest first. Only newly visible or republished ordinary
+        // streams can take focus outside an alarm.
         QHash<QString, QString> previousLive;
         for (const auto &old : std::as_const(m_publications)) {
             if (old.type == QStringLiteral("live")) {
@@ -905,10 +919,11 @@ void DisplayWindow::showPublications(const QList<PublicationItem> &publications)
 
         const QSignalBlocker blockSelection(m_list);
         m_list->clear();
-        int nextRow = m_publications.isEmpty() ? -1 : 0;
+        int alarmRow = -1;
+        int selectedRow = -1;
+        int mediaRow = -1;
         int firstLive = -1;
         int newLive = -1;
-        bool selectionKept = false;
         for (int index = 0; index < m_publications.size(); ++index) {
             const auto &publication = m_publications.at(index);
             const QString timeStr = formatPublishedTime(publication.publishedAt);
@@ -917,13 +932,15 @@ void DisplayWindow::showPublications(const QList<PublicationItem> &publications)
                 : QStringLiteral("v%1 · %2").arg(publication.version).arg(timeStr);
             const QString scopePrefix = publication.targeted ? QStringLiteral("[定向] ") : QString();
             const QString label = QStringLiteral("%1%2 %3\n%4")
-                .arg(scopePrefix, typeShortTag(publication.type), publication.title, subLine);
+                .arg(scopePrefix, publication.alarm ? QStringLiteral("[告警]") : typeShortTag(publication.type),
+                     publication.title, subLine);
             m_list->addItem(label);
             if (publication.id == selectedId) {
-                nextRow = index;
-                selectionKept = true;
+                selectedRow = index;
             }
-            if (publication.type == QStringLiteral("live")) {
+            if (publication.alarm) {
+                if (alarmRow < 0) alarmRow = index;
+            } else if (publication.type == QStringLiteral("live")) {
                 if (firstLive < 0) {
                     firstLive = index;
                 }
@@ -931,16 +948,43 @@ void DisplayWindow::showPublications(const QList<PublicationItem> &publications)
                     || previousLive.value(publication.id) != publication.publishedAt)) {
                     newLive = index;
                 }
+            } else if (publication.id == m_lastMediaId) {
+                mediaRow = index;
             }
         }
-        if (newLive >= 0) {
-            nextRow = newLive;
-        } else if (!selectionKept && firstLive >= 0) {
+        // Remember the original media across both alarm and ordinary live overlays.
+        // A withdrawn or retargeted item must never be resurrected from the cache.
+        if (mediaRow < 0) m_lastMediaId.clear();
+        int nextRow = m_publications.isEmpty() ? -1 : 0;
+        if (alarmRow >= 0) {
+            nextRow = alarmRow;
+        } else if (wasAlarm && firstLive >= 0) {
             nextRow = firstLive;
+        } else if (newLive >= 0) {
+            nextRow = newLive;
+        } else if (selectedRow >= 0) {
+            nextRow = selectedRow;
+        } else if (firstLive >= 0) {
+            nextRow = firstLive;
+        } else if (mediaRow >= 0) {
+            nextRow = mediaRow;
         }
+        m_list->setEnabled(alarmRow < 0);
+        m_list->setToolTip(alarmRow < 0 ? QString() : QStringLiteral("告警期间锁定画面，解除后自动恢复"));
         m_listCountBadge->setText(QString::number(m_publications.size()));
         m_list->setCurrentRow(nextRow);
         showSelected(nextRow);
+        for (auto it = m_videoPositions.begin(); it != m_videoPositions.end();) {
+            const bool stillPublished = std::any_of(m_publications.cbegin(), m_publications.cend(),
+                [&](const PublicationItem &item) {
+                    return item.type == QStringLiteral("video") && item.resourceId == it.key();
+                });
+            if (stillPublished) {
+                ++it;
+            } else {
+                it = m_videoPositions.erase(it);
+            }
+        }
     } else {
         m_publications = publications;
         syncSelectedLive();
@@ -988,6 +1032,7 @@ void DisplayWindow::showSelected(int row)
     const bool showImage = publication.type == QStringLiteral("image");
     const bool showVideo = publication.type == QStringLiteral("video");
     const bool showLive = publication.type == QStringLiteral("live");
+    if (!showLive) m_lastMediaId = publication.id;
     const QUuid imageId = showImage ? publication.resourceId : QUuid();
     const QUuid videoId = showVideo ? publication.resourceId : QUuid();
     if (imageId != m_imageId) {
@@ -1000,8 +1045,8 @@ void DisplayWindow::showSelected(int row)
     }
     m_title->setText(publication.title);
     m_scopeBadge->setVisible(publication.targeted);
-    m_typeBadge->setText(typeFullName(publication.type));
-    setDynamicProperty(m_typeBadge, "mediaType", publication.type);
+    m_typeBadge->setText(publication.alarm ? QStringLiteral("高温告警 · 画面锁定") : typeFullName(publication.type));
+    setDynamicProperty(m_typeBadge, "mediaType", publication.alarm ? QStringLiteral("alarm") : publication.type);
     m_typeBadge->show();
 
     const QString timeStr = formatPublishedTime(publication.publishedAt);
@@ -1050,6 +1095,14 @@ void DisplayWindow::loadSelectedVideo()
 
 void DisplayWindow::clearVideo()
 {
+    if (!m_videoId.isNull()) {
+        const qint64 pos = m_videoView->resumePosition();
+        if (pos > 0) {
+            m_videoPositions.insert(m_videoId, pos);
+        } else if (pos == 0) {
+            m_videoPositions.remove(m_videoId);
+        }
+    }
     if (!m_videoId.isNull() || m_videoView->isLive()) {
         m_api.cancelVideo();
         m_videoId = QUuid();

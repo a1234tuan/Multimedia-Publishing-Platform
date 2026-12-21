@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QHash>
 #include <QTimer>
 #include <QWidget>
 
@@ -66,12 +67,14 @@ private:
     QTimer m_liveLease;
     QString m_explicitTerminalId;
     QString m_reportedTitle;
+    QString m_lastMediaId;
     QList<PublicationItem> m_publications;
     QUuid m_imageId;
     QImage m_image;
     bool m_imageLoading = false;
     bool m_imageFailed = false;
     QUuid m_videoId;
+    QHash<QUuid, qint64> m_videoPositions;
     bool m_videoRequested = false;
     bool m_videoFailed = false;
     bool m_fetching = false;

@@ -69,6 +69,7 @@ def smoke(target, other):
     api("/media/monitor/simulator", "DISPLAY",
         {"running": False, "terminalId": target, "temperature": 26}, expected=403)
     before = feed(target)
+    check(all(row.get("alarm") is False for row in before.values()), "unexpected alarm before test")
     previous = [row["id"] for row in info["history"]]
     try:
         command("", 55, expected=400)
@@ -80,12 +81,17 @@ def smoke(target, other):
         check(len(added) == 1, "expected one new publication")
         key = next(iter(added))
         check(current[key]["type"] == "live" and current[key]["liveTicket"], "missing live ticket")
+        check(current[key].get("alarm") is True, "missing explicit alarm marker")
+        check(all(current[i].get("alarm") is False for i in before), "manual publication marked as alarm")
         check(key not in feed(other) and key not in feed(target, False), "visibility failure")
         sample(target, 68, True)
         sample(target, 45, True)
         check(feed(target)[key]["version"] == current[key]["version"], "alarm was republished")
         sample(target, 44.9, False)
-        check(feed(target).keys() == before.keys(), "unexpected publications after recovery")
+        restored = feed(target)
+        check(restored.keys() == before.keys(), "unexpected publications after recovery")
+        check(all(restored[i]["version"] == row["version"] for i, row in before.items()),
+              "manual publication changed during the alarm")
         records = board()["history"]
         check(records[0]["reason"] == "normal" and records[0]["terminalId"] == target
               and [r["id"] for r in records[1:]] == previous[:29], "history mismatch")

@@ -29,6 +29,7 @@ struct PublicationItem
     QString publishedAt;
     bool targeted = false;
     QString liveTicket;
+    bool alarm = false;
 };
 
 class PublicationApi final : public QObject

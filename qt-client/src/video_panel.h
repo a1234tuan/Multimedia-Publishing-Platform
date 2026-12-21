@@ -22,12 +22,14 @@ public:
     explicit VideoPanel(QWidget *parent = nullptr);
 
     void showDownloadStatus(const QString &message);
-    void playFile(const std::shared_ptr<QTemporaryFile> &file);
+    void playFile(const std::shared_ptr<QTemporaryFile> &file, qint64 startPositionMs = 0);
     void playLive(const QString &ticket = {});
     bool isLive() const { return m_live; }
+    qint64 resumePosition() const;
     void stopAndClear();
 
 private:
+    void applyPendingSeek();
     void updatePlaybackStatus();
     void updateMuteButton();
     void reconnectLive();
@@ -43,6 +45,10 @@ private:
     QPushButton *m_muteButton;
     QSlider *m_volumeSlider;
     bool m_hasFrame = false;
+    qint64 m_pendingSeekMs = 0;
+    bool m_startAfterSeek = false;
+    int m_seekRetries = 0;
+    QTimer m_seekVerifyTimer;
     QTimer m_liveTimer;
     QUrl m_liveSource;
     bool m_live = false;

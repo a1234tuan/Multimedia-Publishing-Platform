@@ -320,12 +320,14 @@ void PublicationApi::readPublications(const Response &response)
         const auto type = row.value(QStringLiteral("type")).toString();
         const QUuid resourceId(row.value(QStringLiteral("resourceId")).toString());
         const QString ticket = row.value(QStringLiteral("liveTicket")).toString();
+        const auto alarm = row.value(QStringLiteral("alarm"));
         const bool validLive = type == QStringLiteral("live") && resourceId.isNull()
             && ticketPattern.match(ticket).hasMatch();
         const bool validText = type == QStringLiteral("text") && !content.toString().isEmpty() && resourceId.isNull();
         const bool validMedia = (type == QStringLiteral("image") || type == QStringLiteral("video"))
             && !resourceId.isNull();
         if (id.isEmpty() || ids.contains(id) || title.isEmpty() || !content.isString()
+            || (!alarm.isUndefined() && !alarm.isBool()) || (alarm.toBool() && !validLive)
             || version < 1 || (!validText && !validMedia && !validLive)) {
             emit syncFailed(QStringLiteral("发布列表包含无效通知"));
             return;
@@ -336,7 +338,7 @@ void PublicationApi::readPublications(const Response &response)
         }
         const auto publishedAt = row.value(QStringLiteral("publishedAt")).toString();
         const bool targeted = !row.value(QStringLiteral("targetTerminalId")).toString().isEmpty();
-        publications.append({ id, title, content.toString(), type, version, resourceId, publishedAt, targeted, ticket });
+        publications.append({ id, title, content.toString(), type, version, resourceId, publishedAt, targeted, ticket, alarm.toBool() });
     }
     removeUnpublishedMedia(publishedAssets);
     emit publicationsReady(publications);

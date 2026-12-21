@@ -13,6 +13,7 @@
             <arg column="resource_id" javaType="String"/>
             <arg column="target_terminal_id" javaType="String"/>
             <arg column="target_terminal_name" javaType="String"/>
+            <arg column="auto_source" javaType="String"/>
             <arg column="published_at" javaType="java.time.Instant"/>
             <arg column="updated_at" javaType="java.time.Instant"/>
         </constructor>
@@ -29,7 +30,7 @@
     <sql id="columns">
         p.id, p.title, p.type, p.content, p.status, p.version,
         p.resource_id, p.target_terminal_id, t.terminal_name AS target_terminal_name,
-        p.published_at, p.updated_at
+        p.auto_source, p.published_at, p.updated_at
     </sql>
 
     <select id="selectManaged" resultMap="publication">

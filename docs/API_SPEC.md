@@ -81,3 +81,24 @@
 - 新建/编辑文字、图片、视频通知接口均支持可选字段 `targetTerminalId`。
 - 终端在线状态由数据库侧实时计算 `idle_seconds = TIMESTAMPDIFF(SECOND, last_seen_at, CURRENT_TIMESTAMP(6))`，满足 `logged_out = 0` 且 `idle_seconds <= 15` 判定为在线，否则判定为离线（“已退出”或“心跳超时”）。
 - Qt 登录页支持配置“终端名”，按名称 SHA-256 前 12 位生成稳定 `term-<hex>` 终端编号（也可通过环境变量 `RUOYI_TERMINAL_NAME`/`RUOYI_TERMINAL_ID` 指定），上线后每 5 秒上报心跳，切换画面立即上报最新标题，点击退出登录主动上报离线。
+
+## Phase 6 监控大屏和温度联动
+
+需先执行 `server/backend/sql/phase6_temperature.sql`，启用 `media.iot.enabled=true`。HTTP 沿用若依 Bearer 登录令牌。
+
+| 方法 | 路径 | 返回或作用 | 需要的权限 |
+| --- | --- | --- | --- |
+| GET | `/media/monitor` | MQTT 状态、模拟器、温度、终端和最近 30 条告警 | `media:monitor:view` |
+| POST | `/media/monitor/simulator` | 修改模拟设置，返回模拟器快照 | 查看及 `media:monitor:control` |
+| GET | `/media/monitor/preview?event=<triggeredAt>` | 当前事件有可用预览时返回 JPEG，否则 HTTP 204。禁止缓存 | 查看及 `media:monitor:preview` |
+
+控制请求示例，`terminalId` 替换为概览返回的登记编号。停止时传 `running=false`，仍需带数值温度。
+
+```json
+{"running":true,"temperature":55,"terminalId":"term-xxxxxxxxxxxx"}
+```
+
+- 温度 0–100℃，保留一位小数。启动时空目标、未知目标或越界温度返回业务码 400。运行中切换目标返回 409。停止后可重选。目标离线时可以发布，能否看到取决于终端是否在告警结束前上线同步。
+- 概览 `data` 包含 `connected`、`topic`、`sensor`、`terminals` 和 `history`。设定值为 `sensor.setting`，实际温度取 `sensor.fresh` 为真时的最后一条 `readings[{time,value}]`。事件时间 `triggeredAt` 仅在 `active` 时有效。时间均为 Unix 毫秒。历史 `reason` 为空表示尚未结束，`normal / stop / timeout / restart` 分别表示降温、手动停止、上报超时或服务重启。
+- MQTT 主题 `iot/room01/temperature`，QoS 1，不保留消息。JSON 字段为 `deviceId`（TEMP-001）、`runId`（每次设置更新生成）、`sentAt`（Unix 毫秒）和 `temperature`。丢弃非当前设置、过期、时间倒退、重复或超出有效范围的消息。展示端无需订阅 MQTT。
+- 自动记录类型为 `live`，`auto_source=TEMP-001`。达到 50℃ 首次触发，低于 45℃ 才恢复。仅目标终端使用原来的 `includeLive=true` 约定获取票据。管理端不能通过普通通知操作更改自动记录。

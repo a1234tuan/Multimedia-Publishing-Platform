@@ -1,4 +1,5 @@
 /.local/
+/server/mqtt/node_modules/
 /.codegraph/
 /.cursor/rules/codegraph.mdc
 /build/

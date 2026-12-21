@@ -9,6 +9,8 @@ public interface PublicationMapper
 {
     List<Publication> selectManaged();
 
+    Publication selectAlarm(@Param("deviceId") String deviceId);
+
     List<Publication> selectPublished(@Param("terminalId") String terminalId,
                                       @Param("includeLive") boolean includeLive);
 

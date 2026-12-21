@@ -1,6 +1,18 @@
 # 基于 RuoYi 与 Qt/C++ 的多媒体信息发布与同步平台
 
-若依管理后台负责创建、编辑和发布内容，Qt 展示端通过服务端同步文字、图片、MP4 和手机直播。进度见 [PROGRESS.md](docs/PROGRESS.md)。
+若依管理后台负责创建、编辑和发布内容，Qt 展示端通过服务端同步文字、图片、MP4 和手机直播。监控大屏可以模拟温度上报，在高温时自动让指定终端切入直播。进度见 [PROGRESS.md](docs/PROGRESS.md)。
+
+## 演示温度告警与视频联动
+
+1. 电脑连接手机热点，双击本机 `.local/一键启动演示服务.bat`。打开两个 `.local/display/multimedia-display.exe`，分别用“1号展厅终端”和“2号展厅终端”登录。建议先让两个窗口播放同一条普通 MP4。
+2. 准备一路画面。用手机时，在 Larix 核对启动窗口里显示的 QtCam 地址并开始推流。用动态测试图时，保持手机停推，双击 [启动动态测试图](server/启动动态测试图.bat)，保留窗口，按 Q 结束，最长运行 10 分钟。两种方式共用同一路中继。
+3. 管理员进入 **信息发布 → [监控大屏](http://127.0.0.1:5173/media/monitor)**。旧页面看不到新菜单时重新登录。检查“MQTT 已连接”，选择在线的 **2号展厅终端**。点“正常 26°”和“开始模拟”，等左侧显示 26℃。已经运行时可直接调温，换终端前先停止模拟。
+4. 点“高温 55°”。等一轮采样和 Qt 同步，查看二号切入直播、一号保持原内容，大屏显示告警和现场预览。无需再去“通知管理”手动发布直播。若没有画面，先核对手机或测试图是否正在推流。
+5. 把温度拉回 47℃，同一条告警继续生效。点“恢复 40°”，本次自动直播撤销，二号回到普通通知。最后点“停止模拟”，再单独停止推流。关闭大屏标签页只会停止网页刷新，模拟器仍在后端运行。
+
+**新环境部署**　在 Phase 5 之后先执行 [温度告警迁移](server/backend/sql/phase6_temperature.sql)，再运行新版后端。普通通知查询也用到了新列 `auto_source`。从仓库根目录执行 `npm.cmd ci --prefix server/mqtt`（Node ≥ 22.19），再执行 `.\server\mqtt-demo.ps1`。首次运行会在 `.local/iot/mqtt.properties` 生成本机配置，启动 Java 时工作目录应为仓库根目录。先启动过 Java 的话需要重启一次。关闭 MQTT 使用 `.\server\mqtt-demo.ps1 -Stop`。本机的一键启停脚本已接好这两步。
+
+Qt 播放沿用原有直播组件。网页的低帧率预览与测试图依赖 PATH 中的 `ffmpeg.exe`。目前仅支持同机演示、一个模拟温度计和一路 QtCam。实现与验收记录见 [架构](docs/ARCHITECTURE.md) 和 [测试计划](docs/TEST_PLAN.md)。
 
 ## 手机直播定向发布
 
@@ -56,6 +68,8 @@
 | 若依 API | `http://127.0.0.1:8080` |
 | 项目 MySQL | `127.0.0.1:13306` |
 | 项目 Memurai | `127.0.0.1:16379` |
+| MQTT（Aedes） | `127.0.0.1:18883` |
+| MediaMTX | 手机向电脑 WLAN 地址的 1935 端口推流，Qt 从 `127.0.0.1:8554` 拉流 |
 
 ### 在 MySQL Workbench 查看项目表
 
@@ -78,7 +92,7 @@ $mysqlData = (Resolve-Path .local/mysql).Path
 & 'D:\Memurai\memurai.exe' (Resolve-Path .local/memurai.conf).Path
 ```
 
-新工作目录可用已有或新建的受密码保护的 MySQL 8.0 和 Redis 兼容实例。新建 `multimedia_publish` 数据库及局限在该库的应用账号，按顺序导入 [若依系统表](server/backend/sql/ry_20261117.sql)、[Quartz 表](server/backend/sql/quartz.sql)、[文字发布迁移](server/backend/sql/phase2_text_publication.sql) 和 [图片发布迁移](server/backend/sql/phase2_image_publication.sql)。把 [本地配置模板](server/ruoyi-local.properties.example) 复制到 `.local/ruoyi-local.properties`，配置实际凭据、一个独立的随机令牌签名密钥与绝对存储路径。`media.storage.root` 指向独立的图片目录，位于 `ruoyi.profile` 及其他公开静态目录之外。新初始化的若依后台按 [官方部署文档](https://doc.ruoyi.vip/ruoyi-vue/document/hjbs.html) 登录后立即更换初始密码，在“系统管理 → 用户管理”创建普通账号，并只分配“信息展示端”角色。
+新工作目录可用已有或新建的受密码保护的 MySQL 8.0 和 Redis 兼容实例。新建 `multimedia_publish` 数据库及局限在该库的应用账号，按顺序导入 [若依系统表](server/backend/sql/ry_20261117.sql)、[Quartz 表](server/backend/sql/quartz.sql)、[文字发布迁移](server/backend/sql/phase2_text_publication.sql)、[图片发布迁移](server/backend/sql/phase2_image_publication.sql)、[终端迁移](server/backend/sql/phase5_terminal_targeting.sql) 和 [温度告警迁移](server/backend/sql/phase6_temperature.sql)。把 [本地配置模板](server/ruoyi-local.properties.example) 复制到 `.local/ruoyi-local.properties`，配置实际凭据、一个独立的随机令牌签名密钥与绝对存储路径。`media.storage.root` 指向独立的图片目录，位于 `ruoyi.profile` 及其他公开静态目录之外。新初始化的若依后台按 [官方部署文档](https://doc.ruoyi.vip/ruoyi-vue/document/hjbs.html) 登录后立即更换初始密码，在“系统管理 → 用户管理”创建普通账号，并只分配“信息展示端”角色。
 
 ```powershell
 $env:JAVA_HOME = 'C:\Program Files\Java\jdk-17.0.19'

@@ -47,6 +47,8 @@ user:
 
 # Spring配置
 spring:
+  config:
+    import: optional:file:./.local/iot/mqtt.properties
   # 资源信息
   messages:
     # 国际化资源文件路径

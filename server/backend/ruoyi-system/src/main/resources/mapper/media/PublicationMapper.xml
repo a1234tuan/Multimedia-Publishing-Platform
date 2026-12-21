@@ -36,7 +36,15 @@
         SELECT <include refid="columns"/>
         FROM media_publication p
         LEFT JOIN media_terminal t ON p.target_terminal_id = t.terminal_id
+        WHERE p.auto_source IS NULL
         ORDER BY p.id DESC
+    </select>
+
+    <select id="selectAlarm" resultMap="publication">
+        SELECT <include refid="columns"/>
+        FROM media_publication p
+        LEFT JOIN media_terminal t ON p.target_terminal_id = t.terminal_id
+        WHERE p.auto_source = #{deviceId} AND p.status = 'published' AND p.type = 'live'
     </select>
 
     <sql id="visibleToTerminal">
@@ -103,7 +111,7 @@
             target_terminal_id = #{targetTerminalId},
             version = version + 1,
             updated_at = CURRENT_TIMESTAMP(6)
-        WHERE id = #{id} AND type = #{type} AND version = #{expectedVersion}
+        WHERE id = #{id} AND type = #{type} AND version = #{expectedVersion} AND auto_source IS NULL
     </update>
 
     <update id="transition">
@@ -112,6 +120,7 @@
             published_at = CASE WHEN #{newStatus} = 'published' THEN CURRENT_TIMESTAMP(6) ELSE NULL END,
             version = version + 1, updated_at = CURRENT_TIMESTAMP(6)
         WHERE id = #{id} AND status = #{previousStatus}
+          AND auto_source IS NULL
           AND version = #{expectedVersion}
     </update>
 </mapper>
